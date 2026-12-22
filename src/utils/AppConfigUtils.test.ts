@@ -1,6 +1,6 @@
-import { execSync } from 'child_process';
-import { unlinkSync } from 'fs';
-import { setTimeout } from 'timers';
+import { mkdtempSync, readFileSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { DEFAULT_APP_CONFIG, getDefaultAppConfigPath, loadAppConfig, saveAppConfig, validateAppConfig } from './AppConfigUtils';
 import { TEST_CONFIG_PATH, TEST_CONFIG } from './TestConst';
 
@@ -50,14 +50,14 @@ describe('validateAppConfig', () => {
 });
 
 describe('saveAppConfig', () => {
-    it('saves app config file properly', (done) => {
-        const tmpConfig = `tmp/${Math.random().toString(32).substring(2)}.json`;
-
-        saveAppConfig(tmpConfig, TEST_CONFIG);
-        setTimeout(() => {
-            expect(execSync(`diff ${TEST_CONFIG_PATH} ${tmpConfig}`).toString()).toBe('');
-            unlinkSync(tmpConfig);
-            done();
-        }, 100);
+    it('saves app config file properly', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'home-tube-config-'));
+        try {
+            const tmpConfig = join(dir, 'config.json');
+            saveAppConfig(tmpConfig, TEST_CONFIG);
+            expect(readFileSync(tmpConfig, 'utf8')).toBe(readFileSync(TEST_CONFIG_PATH, 'utf8'));
+        } finally {
+            rmSync(dir, { recursive: true });
+        }
     });
 });

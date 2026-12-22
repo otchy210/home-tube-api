@@ -4,7 +4,7 @@ import { validateAndGetVideo } from '../utils/ServerRequestUtils';
 import { BAD_REQUEST, isErrorResponse } from '../utils/ServerResponseUtils';
 import { useSnapshotManager } from '../videos/SnapshotManager';
 
-const NO_SNAPSHOT_FILE = join('images', 'no-snapshot.png');
+const NO_SNAPSHOT_FILE = join(__dirname, '..', '..', 'images', 'no-snapshot.png');
 
 export const snapshotHandler: RequestHandler & { get: RequestMethod; post: RequestMethod } = {
     path: '/snapshot',
@@ -17,9 +17,8 @@ export const snapshotHandler: RequestHandler & { get: RequestMethod; post: Reque
         const path = video.path as string;
         const snapshotPath = snapshotManager.get(path);
         if (!snapshotPath) {
-            const noSnapshotPath = join(process.cwd(), NO_SNAPSHOT_FILE);
             const response: StaticFileResponse = {
-                path: noSnapshotPath,
+                path: NO_SNAPSHOT_FILE,
             };
             return { body: response, maxAge: 60 };
         }

@@ -44,11 +44,11 @@ class VideoCollection {
     private collection = new Collection(fields);
 
     public get(key: string): Document {
-        const set = this.collection.find({ key });
-        if (set.size === 0) {
+        const doc = this.collection.find({ key }).values().next().value;
+        if (doc === undefined) {
             throw new Error(`Document not found: key = ${key}`);
         }
-        return set.values().next().value;
+        return doc;
     }
     public getAll(): Set<Document> {
         return this.collection.getAll();

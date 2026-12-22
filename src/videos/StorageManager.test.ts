@@ -1,4 +1,7 @@
-import { existsSync } from 'fs';
+import { cpSync, existsSync, mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { parsePath } from '../utils/PathUtils';
 import { initialize as initializeMetaManager, useMetaManager } from './MetaManager';
 import { useStorageManager } from './StorageManager';
 
@@ -64,13 +67,21 @@ describe('StorageManager', () => {
     describe('renameFileAndMetaDir', () => {
         const storageManager = useStorageManager();
         const metaManager = useMetaManager();
-        it('works', () => {
-            const srcPath = './test/storage1/test-movie.mp4';
-            const destPath = './test/storage1/test-movie-renamed.mp4';
-            storageManager.renameFileAndMetaDir(srcPath, destPath);
-            expect(existsSync(destPath)).toBe(true);
-            expect(metaManager.getRequiredMeta(destPath)?.name).toBe('test-movie-renamed.mp4');
-            storageManager.renameFileAndMetaDir(destPath, srcPath);
+        it('renames the video and removes its old metadata directory', () => {
+            const tmp = mkdtempSync(join(tmpdir(), 'home-tube-rename-'));
+            try {
+                const source = 'test/storage1/test-movie.mp4';
+                const srcPath = join(tmp, 'test-movie.mp4');
+                const destPath = join(tmp, 'test-movie-renamed.mp4');
+                cpSync(source, srcPath);
+                cpSync(parsePath(source).metaDir, parsePath(srcPath).metaDir, { recursive: true });
+                storageManager.renameFileAndMetaDir(srcPath, destPath);
+                expect(existsSync(destPath)).toBe(true);
+                expect(existsSync(parsePath(srcPath).metaDir)).toBe(false);
+                expect(metaManager.getRequiredMeta(destPath)?.name).toBe('test-movie-renamed.mp4');
+            } finally {
+                rmSync(tmp, { recursive: true });
+            }
         });
     });
 
@@ -79,7 +90,7 @@ describe('StorageManager', () => {
         it('delegates to rename', async () => {
             const spy = jest.spyOn(storageManager, 'rename').mockResolvedValue();
             await storageManager.move('a.mp4', 'b.mp4');
-            expect(spy).toBeCalledWith('a.mp4', 'b.mp4');
+            expect(spy).toHaveBeenCalledWith('a.mp4', 'b.mp4');
         });
     });
 });

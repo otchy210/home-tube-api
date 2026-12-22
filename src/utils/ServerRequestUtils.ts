@@ -16,7 +16,7 @@ export const validateAndGetVideo = (params: RequestParams | undefined): Values |
     let video;
     try {
         video = videoCollection.get(key);
-    } catch (e) {
+    } catch {
         logger.info(`Video not found: ${key}`);
         return BAD_REQUEST;
     }

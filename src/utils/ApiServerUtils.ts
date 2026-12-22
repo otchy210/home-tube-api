@@ -1,6 +1,8 @@
 import { ServerResponse } from 'http';
-import send = require('send');
-import * as yargs from 'yargs';
+import { basename, dirname } from 'path';
+import send from 'send';
+import yargs from 'yargs';
+import { hideBin } from 'yargs/helpers';
 import { DEFAULT_API_PORT } from '../const';
 import { AnyRequestHandler, ApiServerConfig, Json, RequestContext, RequestHandlerResponse, RequestParams } from '../types';
 import { getDefaultAppConfigPath } from './AppConfigUtils';
@@ -18,7 +20,7 @@ import {
 
 export const parseArgv = (): ApiServerConfig => {
     const defaultAppConfig = getDefaultAppConfigPath();
-    return yargs
+    return yargs(hideBin(process.argv))
         .option('port', {
             type: 'number',
             description: `API server port [default: ${DEFAULT_API_PORT}]`,
@@ -27,7 +29,8 @@ export const parseArgv = (): ApiServerConfig => {
             type: 'string',
             description: `HomeTube config file path [default: ${defaultAppConfig}]`,
         })
-        .help().argv as ApiServerConfig;
+        .help()
+        .parseSync();
 };
 
 const supportedMethods = ['GET', 'POST', 'DELETE', 'OPTIONS'];
@@ -93,13 +96,14 @@ export const handleRequestEnd = async (context: RequestContext, response: Server
             if (isErrorResponse(body)) {
                 writeErrorResponse(response, body, origin);
             } else if (isStaticFileResponse(body)) {
-                const options: send.SendOptions = {};
+                // Only the file name is a URL component. The server-selected directory may be inside .home-tube.
+                const options: send.SendOptions = { root: dirname(body.path) };
                 if (maxAge && maxAge > 0) {
                     options.cacheControl = true;
                     options.maxAge = maxAge * 1000;
                     options.immutable = true;
                 }
-                send(context.request, body.path, options)
+                send(context.request, encodeURIComponent(basename(body.path)), options)
                     .on('headers', (res) => {
                         res.setHeader('Access-Control-Allow-Origin', '*');
                     })

@@ -4,9 +4,15 @@ API Server for HomeTube.
 
 ## Repository overview
 
-The project is a TypeScript/Node.js API server called **HomeTube API**. The entry point is `src/index.ts` which exports `ApiServer`. The executable script `bin/home-tube-api` (used via the `npm start` command) starts the server after building the TypeScript sources.
+The project is a TypeScript/Node.js API server called **HomeTube API**. The entry point is `src/index.ts` which exports `ApiServer`. `npm start` runs `bin/home-tube-api` against the compiled files in `dist/`. Run `npm run build` after changing TypeScript sources.
 
 Key constants such as the default port (`DEFAULT_API_PORT`) and directory names for metadata and thumbnails are defined in `src/const.ts`. The main class `ApiServer` sets up the HTTP server, parses command-line args, loads the app config, and registers all request handlers.
+
+### Requirements
+
+- Use Node.js 26 or newer. Development and testing use Node.js 26.15.1 (see `.nvmrc`) and npm 12.2.3.
+- Install FFmpeg with `libx264` support. The server accepts a custom executable path via `ffmpeg` in the app config. Tests look for `ffmpeg` on `PATH`. The tested version is 9.1.
+- `npm ci` installs TypeScript 6.0.3 and the other locked dependencies, including `@otchy/sim-doc-db` 0.12.0. It also runs the initial build via `prepare`.
 
 ### Video processing
 
@@ -18,7 +24,7 @@ Application configuration is stored in a JSON file (default `~/.home-tube-config
 
 ### Tests and hooks
 
-Unit tests use Jest with `ts-jest` and can be run via `npm test`. Preconfigured Git hooks enforce code quality:
+`npm test` type-checks the sources and tests, then runs Jest with `ts-jest`. The test runner enables Node’s experimental VM modules to load `yargs` 18. Preconfigured Git hooks enforce code quality:
 
 - `.githooks/pre-commit` runs ESLint (`npm run lint`) before committing.
 - `.githooks/pre-push` runs the Jest test suite before pushing.
@@ -33,8 +39,7 @@ $ git config --local core.hooksPath .githooks
 
 1. **Install dependencies and build**
    ```bash
-   npm install
-   npm run build
+   npm ci
    ```
 2. **Run linting and tests**
    ```bash
@@ -47,9 +52,15 @@ $ git config --local core.hooksPath .githooks
 
 ## リポジトリ概要 (日本語)
 
-このプロジェクトは TypeScript/Node.js 製の API サーバー **HomeTube API** です。エントリーポイントは `src/index.ts` で `ApiServer` をエクスポートしています。`npm start` で使用される `bin/home-tube-api` スクリプトは TypeScript ソースをビルドしてからサーバーを起動します。
+このプロジェクトは TypeScript/Node.js 製の API サーバー **HomeTube API** です。エントリーポイントは `src/index.ts` で `ApiServer` をエクスポートしています。`npm start` は `bin/home-tube-api` から `dist/` のビルド済みファイルを読み込んでサーバーを起動します。TypeScript ソースを変更したら `npm run build` で再ビルドしてください。
 
 `src/const.ts` には、デフォルトポート (`DEFAULT_API_PORT`) やメタデータ・サムネイルのディレクトリ名など、重要な定数が定義されています。メインクラス `ApiServer` は HTTP サーバーの設定、コマンドライン引数の解析、アプリ設定の読み込み、各種リクエストハンドラの登録を行います。
+
+### 動作環境
+
+- Node.js 26 以上が必要です。開発・検証には Node.js 26.15.1（`.nvmrc` 参照）と npm 12.2.3 を使用します。
+- `libx264` が使える FFmpeg をインストールしてください。サーバーはアプリ設定の `ffmpeg` で実行ファイルのパスを指定できます。テストでは `PATH` から `ffmpeg` を検索します。検証したバージョンは 9.1 です。
+- `npm ci` で TypeScript 6.0.3、`@otchy/sim-doc-db` 0.12.0 を含む依存パッケージがロックファイルに従ってインストールされ、`prepare` で初回ビルドも実行されます。
 
 ### 動画処理
 
@@ -61,7 +72,7 @@ $ git config --local core.hooksPath .githooks
 
 ### テストとフック
 
-単体テストは Jest（ts-jest）を使用しており、`npm test` で実行できます。Git フックによりコード品質が保たれます。
+`npm test` はソースとテストの型チェック後、Jest（ts-jest）を実行します。テスト時には `yargs` 18 を読み込むため、Node.js の実験的機能である VM モジュールを有効にしています。Git フックによりコード品質が保たれます。
 
 - `.githooks/pre-commit` で ESLint (`npm run lint`) が実行されます
 - `.githooks/pre-push` で Jest テストスイートが実行されます
@@ -76,8 +87,7 @@ $ git config --local core.hooksPath .githooks
 
 1. **依存関係のインストールとビルド**
    ```bash
-   npm install
-   npm run build
+   npm ci
    ```
 2. **リントチェックとテストの実行**
    ```bash

@@ -1,10 +1,22 @@
 import { IncomingMessage, ServerResponse } from 'http';
 import ApiServer from '../ApiServer';
 import { AppConfig, RequestContext, RequestHandler } from '../types';
-import { handleRequest, handleRequestEnd, parseUrl } from './ApiServerUtils';
+import { handleRequest, handleRequestEnd, parseArgv, parseUrl } from './ApiServerUtils';
 import { buildJsonResponseHeaders, writeBadRequest, writeMethodNotAllowed, writeNotFound } from './ServerResponseUtils';
 
 jest.mock('./ServerResponseUtils');
+
+describe('parseArgv', () => {
+    it('reads the port and app config path from the command line', () => {
+        const original = process.argv;
+        try {
+            process.argv = ['node', 'home-tube-api', '--port', '8123', '--appConfig', 'my config.json'];
+            expect(parseArgv()).toMatchObject({ port: 8123, appConfig: 'my config.json' });
+        } finally {
+            process.argv = original;
+        }
+    });
+});
 
 describe('parseUrl', () => {
     it('works', () => {
@@ -46,28 +58,28 @@ describe('ApiServerUtils', () => {
         it('responds "bad request" when method is undefined', () => {
             handleRequest(defaultMockedContext, mockedResponse, mockedRequestHandlers);
 
-            expect(mockedWriteBadRequest).toBeCalledTimes(1);
+            expect(mockedWriteBadRequest).toHaveBeenCalledTimes(1);
         });
         it('responds "method not allowed" when method is unsupported', () => {
             const mockedContext = { ...defaultMockedContext, request: { method: 'HEAD', ...defaultMockedRequest } } as RequestContext;
 
             handleRequest(mockedContext, mockedResponse, mockedRequestHandlers);
 
-            expect(mockedWriteMethodNotAllowed).toBeCalledTimes(1);
+            expect(mockedWriteMethodNotAllowed).toHaveBeenCalledTimes(1);
         });
         it('responds "not found" when request doesn\'t have url', () => {
             const mockedContext = { ...defaultMockedContext, request: { method: 'GET', ...defaultMockedRequest } } as RequestContext;
 
             handleRequest(mockedContext, mockedResponse, mockedRequestHandlers);
 
-            expect(mockedWriteNotFound).toBeCalledTimes(1);
+            expect(mockedWriteNotFound).toHaveBeenCalledTimes(1);
         });
         it('responds "not found" when url doesn\'t match handlers', () => {
             const mockedContext = { ...defaultMockedContext, request: { method: 'GET', url: '/not-found', ...defaultMockedRequest } } as RequestContext;
 
             handleRequest(mockedContext, mockedResponse, mockedRequestHandlers);
 
-            expect(mockedWriteNotFound).toBeCalledTimes(1);
+            expect(mockedWriteNotFound).toHaveBeenCalledTimes(1);
         });
     });
 
@@ -81,7 +93,7 @@ describe('ApiServerUtils', () => {
 
                 await handleRequestEnd(mockedContext, mockedResponse, mockedRequestHandler);
 
-                expect(mockedWriteMethodNotAllowed).toBeCalledTimes(1);
+                expect(mockedWriteMethodNotAllowed).toHaveBeenCalledTimes(1);
             }
         );
         it('responds "ok" when GET method goes well', async () => {
@@ -98,9 +110,9 @@ describe('ApiServerUtils', () => {
 
             await handleRequestEnd(mockedContext, mockedResponse, mockedRequestHandler);
 
-            expect(mockedResponse.writeHead).toBeCalledWith(200, expect.any(Object));
-            expect(mockedResponse.write).toBeCalledWith('{"result":"ok"}');
-            expect(mockedResponse.end).toBeCalledTimes(1);
+            expect(mockedResponse.writeHead).toHaveBeenCalledWith(200, expect.any(Object));
+            expect(mockedResponse.write).toHaveBeenCalledWith('{"result":"ok"}');
+            expect(mockedResponse.end).toHaveBeenCalledTimes(1);
         });
     });
 });

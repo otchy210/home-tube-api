@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'fs';
 import { join } from 'path';
 import { StorageStatus } from '../types';
 import logger from '../utils/logger';
@@ -113,7 +113,7 @@ class StorageManager {
                     renameSync(srcFile, destFile);
                 }
             });
-            rmdirSync(srcMetaDir, { recursive: true });
+            rmSync(srcMetaDir, { recursive: true });
         }
 
         // update name in meta data

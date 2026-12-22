@@ -13,7 +13,7 @@ describe('readDir', () => {
     it('works', () => {
         const result = new Set<string>();
         const root = 'test/storage2';
-        readDir(root, result).then(() => {
+        return readDir(root, result).then(() => {
             expect(result.size).toBe(2);
             expect(result.has(`${root}/a/b/a/test-movie.mp4`)).toBe(true);
             expect(result.has(`${root}/b/test-movie.avi`)).toBe(true);
@@ -46,23 +46,23 @@ describe('StorageMonitor', () => {
         const listener = jest.fn();
         const worker = new StorageMonitor(`${tmp}/storage2`, 0.1, listener);
         worker.start().then(() => {
-            expect(listener).toBeCalledTimes(1);
+            expect(listener).toHaveBeenCalledTimes(1);
             listener.mockReset();
         });
         setTimeout(() => {
             execSync(`touch ${tmp}/storage2/a/b/a/test-movie2.mp4`);
         }, 100);
         setTimeout(() => {
-            expect(listener).toBeCalledTimes(1);
-            expect(listener).toBeCalledWith<[Set<string>, Set<string>]>(new Set([`${tmp}/storage2/a/b/a/test-movie2.mp4`]), new Set<string>());
+            expect(listener).toHaveBeenCalledTimes(1);
+            expect(listener).toHaveBeenCalledWith<[Set<string>, Set<string>]>(new Set([`${tmp}/storage2/a/b/a/test-movie2.mp4`]), new Set<string>());
             listener.mockReset();
         }, 300);
         setTimeout(() => {
             execSync(`rm ${tmp}/storage2/a/b/a/*.mp4`);
         }, 400);
         setTimeout(() => {
-            expect(listener).toBeCalledTimes(1);
-            expect(listener).toBeCalledWith<[Set<string>, Set<string>]>(
+            expect(listener).toHaveBeenCalledTimes(1);
+            expect(listener).toHaveBeenCalledWith<[Set<string>, Set<string>]>(
                 new Set<string>(),
                 new Set([`${tmp}/storage2/a/b/a/test-movie.mp4`, `${tmp}/storage2/a/b/a/test-movie2.mp4`])
             );

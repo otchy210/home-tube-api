@@ -25,7 +25,7 @@ describe('handleVideoPathUpdate', () => {
                 buildDestPath,
             })
         ).resolves.toStrictEqual({ body: BAD_REQUEST });
-        expect(buildDestPath).not.toBeCalled();
+        expect(buildDestPath).not.toHaveBeenCalled();
     });
 
     it('returns BAD_REQUEST when params are missing', async () => {
@@ -38,7 +38,7 @@ describe('handleVideoPathUpdate', () => {
                 buildDestPath,
             })
         ).resolves.toStrictEqual({ body: BAD_REQUEST });
-        expect(buildDestPath).not.toBeCalled();
+        expect(buildDestPath).not.toHaveBeenCalled();
     });
 
     it('returns BAD_REQUEST when destPath cannot be built', async () => {
@@ -52,7 +52,7 @@ describe('handleVideoPathUpdate', () => {
                 buildDestPath,
             })
         ).resolves.toStrictEqual({ body: BAD_REQUEST });
-        expect(buildDestPath).toBeCalledWith('src.mp4', mockedContext.params);
+        expect(buildDestPath).toHaveBeenCalledWith('src.mp4', mockedContext.params);
     });
 
     it('returns INTERNAL_SERVER_ERROR when operation succeeds but collection is not updated', async () => {
@@ -84,7 +84,7 @@ describe('handleVideoPathUpdate', () => {
                 buildDestPath,
             })
         ).resolves.toStrictEqual({ body: resultVideo.values });
-        expect(operationSpy).toBeCalledWith('src.mp4', 'destDir/src.mp4');
+        expect(operationSpy).toHaveBeenCalledWith('src.mp4', 'destDir/src.mp4');
     });
 
     it('returns original video values when destination exists', async () => {

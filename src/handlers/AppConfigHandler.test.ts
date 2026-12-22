@@ -45,7 +45,7 @@ describe('appConfigHandler', () => {
 
             appConfigHandler.post(mockedContext);
 
-            expect(mockedApiServer.saveAppConfig).toBeCalledWith({
+            expect(mockedApiServer.saveAppConfig).toHaveBeenCalledWith({
                 storages: [
                     {
                         path: 'test/storage1',
