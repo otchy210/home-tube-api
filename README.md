@@ -24,6 +24,8 @@ Application configuration is stored in a JSON file (default `~/.home-tube-config
 
 ### Tests and hooks
 
+Use fictional paths, folder names and file names in examples, tests and snapshots. Before pushing to this public repository, check every outgoing commit for local data, including usernames, machine names and private network addresses. Keep local configuration, logs and credentials out of Git.
+
 `npm test` type-checks the sources and tests, then runs Jest with `ts-jest`. The test runner enables Node’s experimental VM modules to load `yargs` 18. Preconfigured Git hooks enforce code quality:
 
 - `.githooks/pre-commit` runs ESLint (`npm run lint`) before committing.
@@ -71,6 +73,8 @@ $ git config --local core.hooksPath .githooks
 アプリの設定は JSON ファイル（デフォルトは `~/.home-tube-config.json`）に保存されます。設定の読み込み・保存・バリデーションを行うヘルパー関数は `src/utils/AppConfigUtils.ts` にあります。サーバーは `src/utils/ApiServerUtils.ts` で `yargs` を用いて `--port` や `--appConfig` などのコマンドライン引数を解析します。その他のパス操作やログ出力などのユーティリティは `src/utils/` にまとめられています。
 
 ### テストとフック
+
+サンプル、テスト、スナップショットのパスやフォルダ名、ファイル名には架空の値を使ってください。公開リポジトリに push する前に、送信対象の全コミットにユーザー名、端末名、プライベートネットワークのアドレスなど、ローカル固有の情報が含まれていないことを確認してください。手元の設定、ログ、認証情報は Git に含めないでください。
 
 `npm test` はソースとテストの型チェック後、Jest（ts-jest）を実行します。テスト時には `yargs` 18 を読み込むため、Node.js の実験的機能である VM モジュールを有効にしています。Git フックによりコード品質が保たれます。
 
