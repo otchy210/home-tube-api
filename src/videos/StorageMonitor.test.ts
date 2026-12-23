@@ -78,3 +78,34 @@ describe('StorageMonitor', () => {
         execSync(`rm -rf ${tmp}`);
     });
 });
+
+it('keeps a newer move when directory reads return older snapshots of both storages', async () => {
+    const listener = jest.fn().mockResolvedValue(undefined);
+    const source = new StorageMonitor('test/storage1', 60, listener);
+    const destination = new StorageMonitor('test/storage2', 60, listener);
+    const before = 'test/storage1/test-movie.mp4';
+    const after = 'test/storage2/moved.mp4';
+    try {
+        const scan = Promise.all([source.start(), destination.start()]);
+        await source.rename(before, after, destination);
+        const [oldPaths, newPaths] = await scan;
+        expect(oldPaths.has(before)).toBe(false);
+        expect(newPaths.has(after)).toBe(true);
+        expect(listener.mock.calls.filter(([added]) => added.has(after))).toHaveLength(1);
+        expect(listener.mock.calls.some(([added]) => added.has(before))).toBe(false);
+    } finally {
+        source.stop();
+        destination.stop();
+    }
+});
+
+it('does not restore files or start a timer when a stopped scan finishes late', async () => {
+    const listener = jest.fn().mockResolvedValue(undefined);
+    const worker = new StorageMonitor('test/storage1', 60, listener);
+    const scan = worker.start();
+    worker.stop();
+    await scan;
+    expect(worker.getStatus()).toEqual({ status: 'stopped', size: 0 });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith(new Set(), new Set());
+});

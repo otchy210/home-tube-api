@@ -64,11 +64,3 @@ export const useThumbnailsManager = (): ThumbnailsManager => {
     }
     return instance;
 };
-
-export const reinstantiate = (ffmpeg?: string): void => {
-    const current = useThumbnailsManager();
-    current.stopMonitoring();
-    const currentQueue = current.getQueue();
-    instance = new ThumbnailsManager(ffmpeg);
-    currentQueue.forEach((request) => instance.enqueue(request));
-};

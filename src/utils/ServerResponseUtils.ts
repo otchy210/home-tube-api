@@ -5,7 +5,7 @@ import { ErrorResponse, StaticFileResponse } from '../types';
 export const isErrorResponse = (candidate: any): candidate is ErrorResponse => {
     return (
         Number.isInteger(candidate?.status) &&
-        [400, 404, 405, 500].includes(candidate?.status) &&
+        [400, 404, 405, 409, 500].includes(candidate?.status) &&
         typeof candidate?.message === 'string' &&
         candidate?.message?.length > 0
     );
@@ -30,6 +30,11 @@ export const METHOD_NOT_ALLOWED = {
     status: 405,
     message: 'Method Not Allowed',
 } as ErrorResponse;
+
+export const CONFLICT: ErrorResponse = {
+    status: 409,
+    message: 'Conflict',
+};
 
 export const INTERNAL_SERVER_ERROR = {
     status: 500,

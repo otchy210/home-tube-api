@@ -1,12 +1,12 @@
 import { join } from 'path';
-import { RequestHandler, RequestMethod, StaticFileResponse } from '../types';
+import { AnyRequestHandler, AsyncRequestMethod, RequestMethod, StaticFileResponse } from '../types';
 import { validateAndGetVideo } from '../utils/ServerRequestUtils';
-import { BAD_REQUEST, isErrorResponse } from '../utils/ServerResponseUtils';
+import { BAD_REQUEST, CONFLICT, INTERNAL_SERVER_ERROR, isErrorResponse } from '../utils/ServerResponseUtils';
 import { useSnapshotManager } from '../videos/SnapshotManager';
 
 const NO_SNAPSHOT_FILE = join(__dirname, '..', '..', 'images', 'no-snapshot.png');
 
-export const snapshotHandler: RequestHandler & { get: RequestMethod; post: RequestMethod } = {
+export const snapshotHandler: AnyRequestHandler & { get: RequestMethod; post: AsyncRequestMethod } = {
     path: '/snapshot',
     get: ({ params }) => {
         const video = validateAndGetVideo(params);
@@ -27,7 +27,7 @@ export const snapshotHandler: RequestHandler & { get: RequestMethod; post: Reque
         };
         return { body: response };
     },
-    post: ({ params, body }) => {
+    post: async ({ params, body }) => {
         if (!body) {
             return { body: BAD_REQUEST };
         }
@@ -38,7 +38,11 @@ export const snapshotHandler: RequestHandler & { get: RequestMethod; post: Reque
         const snapshotManager = useSnapshotManager();
         const path = video.path as string;
         const dataURL = (body as { dataURL: string }).dataURL;
-        snapshotManager.update(path, dataURL);
-        return { body: true };
+        if (typeof dataURL !== 'string' || !dataURL.startsWith('data:image/png;base64,')) {
+            return { body: BAD_REQUEST };
+        }
+        if (snapshotManager.isRunning(path)) return { body: CONFLICT };
+        const saved = await snapshotManager.update(path, dataURL);
+        return { body: saved || INTERNAL_SERVER_ERROR };
     },
 };

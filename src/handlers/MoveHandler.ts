@@ -7,7 +7,7 @@ export const moveHandler: VideoPathUpdateHandler = {
         handleVideoPathUpdate(context, {
             operation: 'move',
             buildDestPath: (srcPath, params) => {
-                return typeof params.dest === 'string' ? join(params.dest, basename(srcPath)) : undefined;
+                return typeof params.dest === 'string' && params.dest ? join(params.dest, basename(srcPath)) : undefined;
             },
         }),
 };

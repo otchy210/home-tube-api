@@ -1,47 +1,43 @@
-import { VideoProperties } from '../types';
+import { VideoConverterStatus } from '../types';
+import { createSourceGuard } from './FFmpeg';
 import FFmpegWorker, { ConsumeParams, FFmpegRequest } from './FFmpegWorker';
-import { usePropertiesManager } from './PropertiesManager';
+import { hasConvertedVideo, usePropertiesManager } from './PropertiesManager';
 
 class Mp4Manager extends FFmpegWorker {
-    constructor(ffmpeg?: string) {
-        super(ffmpeg);
-    }
-
     public enqueue(request: FFmpegRequest): string {
         const { path } = request;
-        const propertiesManager = usePropertiesManager();
-        const properties = propertiesManager.get(path);
-        switch (properties.mp4) {
-            case 'available':
-                return 'available';
+        if (this.isRunning(path)) return 'processing';
+        if (this.isQueued(path)) return 'queued';
+
+        const manager = usePropertiesManager();
+        const properties = manager.get(path);
+        if (properties.mp4 === 'available') return 'available';
+
+        const assertSource = createSourceGuard(path);
+        if (properties.mp4 !== 'queued') {
+            manager.update(path, { ...properties, mp4: 'queued' });
         }
-        const queuedProperties: VideoProperties = {
-            ...properties,
-            mp4: 'queued',
-        };
-        propertiesManager.update(path, queuedProperties);
-        return super.enqueue(request);
+        return super.enqueue({ ...request, assertSource });
     }
 
-    async consume({ path }: ConsumeParams): Promise<void> {
-        const propertiesManager = usePropertiesManager();
-        const properties = propertiesManager.get(path);
-        switch (properties.mp4) {
-            case 'processing':
-            case 'available':
-                return;
+    private setStatus(path: string, mp4: VideoConverterStatus): void {
+        // A user may have edited the tags or rating during conversion.
+        const manager = usePropertiesManager();
+        manager.update(path, { ...manager.get(path), mp4 });
+    }
+
+    async consume({ path, metaDir }: ConsumeParams): Promise<void> {
+        this.setStatus(path, 'processing');
+        if (!(await this.ffmpeg.convertToMp4(path)) || !hasConvertedVideo(metaDir)) {
+            throw new Error('Converted video missing or empty');
         }
-        const processingProperties: VideoProperties = {
-            ...properties,
-            mp4: 'processing',
-        };
-        propertiesManager.update(path, processingProperties);
-        await this.ffmpeg.convertToMp4(path);
-        const availableProperties: VideoProperties = {
-            ...propertiesManager.get(path),
-            mp4: 'available',
-        };
-        propertiesManager.update(path, availableProperties);
+        if (!this.stopped) this.setStatus(path, 'available');
+    }
+
+    protected onFailure(path: string, error: unknown): void {
+        if ((error as NodeJS.ErrnoException)?.code !== 'ESTALE') {
+            this.setStatus(path, 'unavailable');
+        }
     }
 }
 
@@ -56,12 +52,4 @@ export const useMp4Manager = (): Mp4Manager => {
         throw new Error('Mp4Manager is not initialized');
     }
     return instance;
-};
-
-export const reinstantiate = (ffmpeg?: string): void => {
-    const current = useMp4Manager();
-    current.stopMonitoring();
-    const currentQueue = current.getQueue();
-    instance = new Mp4Manager(ffmpeg);
-    currentQueue.forEach((request) => instance.enqueue(request));
 };

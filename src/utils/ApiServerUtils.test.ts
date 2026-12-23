@@ -20,6 +20,7 @@ describe('parseArgv', () => {
 
 describe('parseUrl', () => {
     it('works', () => {
+        expect(parseUrl('/serverStatus?')).toStrictEqual({ urlPath: '/serverStatus' });
         expect(parseUrl('/noparams')).toStrictEqual({
             urlPath: '/noparams',
         });

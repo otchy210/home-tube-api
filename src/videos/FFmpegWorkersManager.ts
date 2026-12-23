@@ -1,25 +1,32 @@
-import { initialize as initializeMataManager, reinstantiate as reinstantiateMetaManager, useMetaManager } from './MetaManager';
-import { initialize as initializeMp4Manager, reinstantiate as reinstantiateMp4Manager, useMp4Manager } from './Mp4Manager';
-import { initialize as initializeSnapshotManager, reinstantiate as reinstantiateSnapshotManager, useSnapshotManager } from './SnapshotManager';
-import { initialize as initializeThumbnailsManager, reinstantiate as reinstantiateThumbnailsManager, useThumbnailsManager } from './ThumbnailsManager';
+import { initialize as initializeMetaManager, useMetaManager } from './MetaManager';
+import { initialize as initializeMp4Manager, useMp4Manager } from './Mp4Manager';
+import { initialize as initializeSnapshotManager, useSnapshotManager } from './SnapshotManager';
+import { initialize as initializeThumbnailsManager, useThumbnailsManager } from './ThumbnailsManager';
 
 export const initializeWorkers = (ffmpeg?: string): void => {
-    initializeMataManager(ffmpeg);
+    initializeMetaManager(ffmpeg);
     initializeThumbnailsManager(ffmpeg);
     initializeSnapshotManager(ffmpeg);
     initializeMp4Manager(ffmpeg);
 };
 
+const workers = () => [useMetaManager(), useThumbnailsManager(), useSnapshotManager(), useMp4Manager()];
+
 export const reinstantiateWorkers = (ffmpeg?: string): void => {
-    reinstantiateMetaManager(ffmpeg);
-    reinstantiateThumbnailsManager(ffmpeg);
-    reinstantiateSnapshotManager(ffmpeg);
-    reinstantiateMp4Manager(ffmpeg);
+    workers().forEach((worker) => worker.setFFmpeg(ffmpeg));
 };
 
 export const stopWorkers = (): void => {
-    useMetaManager().stopMonitoring();
-    useThumbnailsManager().stopMonitoring();
-    useSnapshotManager().stopMonitoring();
-    useMp4Manager().stopMonitoring();
+    workers().forEach((worker) => worker.stopMonitoring());
+};
+
+export const isVideoBusy = (path: string): boolean => {
+    return workers().some((worker) => worker.isRunning(path)) || useMp4Manager().isQueued(path);
+};
+
+// Derivative jobs are recreated when the new path is indexed. Never let them run on a reused path.
+export const discardPendingPreviews = (path: string): void => {
+    useMetaManager().discardPending(path);
+    useThumbnailsManager().discardPending(path);
+    useSnapshotManager().discardPending(path);
 };

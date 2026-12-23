@@ -1,14 +1,18 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'fs';
-import { join } from 'path';
+import { existsSync, linkSync, lstatSync, mkdirSync, renameSync, unlinkSync } from 'fs';
+import { dirname, isAbsolute, join, relative, sep } from 'path';
+import { META_DIR } from '../const';
 import { StorageStatus } from '../types';
 import logger from '../utils/logger';
 import { parsePath } from '../utils/PathUtils';
+import { sha256 } from '../utils/StringUtils';
+import { discardPendingPreviews, isVideoBusy } from './FFmpegWorkersManager';
 import { useMetaManager } from './MetaManager';
 import StorageMonitor, { StorageListener } from './StorageMonitor';
+import { useVideoCollection } from './VideoCollection';
 
 const MONITOR_INTERVAL = 10 * 60; // 10 mins
 
-export type StorageManagerErrorCode = 'ENOENT' | 'EEXIST';
+export type StorageManagerErrorCode = 'ENOENT' | 'EEXIST' | 'EBUSY';
 
 export type StorageManagerError = Error & { code: StorageManagerErrorCode };
 
@@ -55,7 +59,11 @@ class StorageManager {
         if (!existsSync(srcPath)) {
             throw createStorageManagerError(`${srcPath} does't exist`, 'ENOENT');
         }
-        if (existsSync(destPath)) {
+        if (
+            srcPath.normalize() === destPath.normalize() ||
+            lstatSync(destPath, { throwIfNoEntry: false }) ||
+            useVideoCollection().find({ key: sha256(destPath.normalize()) }).size > 0
+        ) {
             throw createStorageManagerError(`${destPath} exists already`, 'EEXIST');
         }
         const srcMonitor = this.getMonitor(srcPath);
@@ -67,9 +75,14 @@ class StorageManager {
             throw createStorageManagerError(`destMonitor not found: ${destPath}`, 'ENOENT');
         }
 
-        this.renameFileAndMetaDir(srcPath, destPath);
+        if (isVideoBusy(srcPath) || isVideoBusy(destPath)) {
+            throw createStorageManagerError('Video processing in progress', 'EBUSY');
+        }
 
-        return destMonitor.rename(srcPath, destPath);
+        this.renameFileAndMetaDir(srcPath, destPath);
+        discardPendingPreviews(srcPath);
+        discardPendingPreviews(destPath);
+        return srcMonitor.rename(srcPath, destPath, destMonitor);
     }
 
     /**
@@ -83,7 +96,18 @@ class StorageManager {
     private getMonitor(videoPath: string): StorageMonitor | undefined {
         const monitors = Array.from(this.monitorMap.entries())
             .filter(([path]) => {
-                return videoPath.startsWith(path);
+                const local = relative(path, videoPath);
+                const parts = local.split(sep);
+                if (!local || isAbsolute(local) || parts[0] === '..' || parts.includes(META_DIR)) {
+                    return false;
+                }
+                // Only accept directories the scanner itself can descend into.
+                let dir = path;
+                for (const part of parts.slice(0, -1)) {
+                    dir = join(dir, part);
+                    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
+                }
+                return join(path, local) === join(videoPath);
             })
             .map((entry) => entry[1]);
         if (monitors.length === 0) {
@@ -98,35 +122,64 @@ class StorageManager {
         const { metaDir: srcMetaDir } = parsePath(srcPath);
         const { metaDir: destMetaDir } = parsePath(destPath);
 
-        // rename meta dir
-        if (existsSync(srcMetaDir)) {
-            if (!existsSync(destMetaDir)) {
-                mkdirSync(destMetaDir, { recursive: true });
-            }
-            readdirSync(srcMetaDir).forEach((file) => {
-                if (file.startsWith('.')) {
-                    return;
-                }
-                const srcFile = join(srcMetaDir, file);
-                const destFile = join(destMetaDir, file);
-                if (!existsSync(destFile)) {
-                    renameSync(srcFile, destFile);
-                }
-            });
-            rmSync(srcMetaDir, { recursive: true });
+        const source = lstatSync(srcPath, { bigint: true });
+        const metadata = lstatSync(srcMetaDir, { throwIfNoEntry: false });
+        if (!source.isFile() || (metadata && !metadata.isDirectory())) {
+            throw new Error('Unexpected video or metadata file type');
         }
+        const requireFree = (dir: string) => {
+            if (lstatSync(dir, { throwIfNoEntry: false })) {
+                throw createStorageManagerError(`${dir} exists already`, 'EEXIST');
+            }
+        };
+        requireFree(destMetaDir);
+        const verifyVideo = (path: string) => {
+            const file = lstatSync(path, { bigint: true });
+            if (source.dev !== file.dev || source.ino !== file.ino) {
+                throw new Error('Video changed while moving');
+            }
+        };
 
-        // update name in meta data
-        useMetaManager().rename(destPath);
-
-        // rename video file
-        renameSync(srcPath, destPath);
+        // A hard link reserves the destination without replacing a file. EXDEV and
+        // unsupported filesystems fail before any metadata is touched.
+        linkSync(srcPath, destPath);
+        let moved = false;
+        let renamed = false;
+        try {
+            if (metadata) {
+                mkdirSync(dirname(destMetaDir), { recursive: true });
+                requireFree(destMetaDir);
+                renameSync(srcMetaDir, destMetaDir);
+                moved = true;
+                useMetaManager().rename(destPath);
+                renamed = true;
+            }
+            verifyVideo(srcPath);
+            verifyVideo(destPath);
+            unlinkSync(srcPath);
+        } catch (error) {
+            try {
+                verifyVideo(srcPath);
+                verifyVideo(destPath);
+                if (moved) {
+                    requireFree(srcMetaDir);
+                    renameSync(destMetaDir, srcMetaDir);
+                    if (renamed) useMetaManager().rename(srcPath);
+                }
+                unlinkSync(destPath);
+            } catch (rollbackError) {
+                logger.error('Incomplete video move. Inspect both paths before retrying', srcPath, destPath, rollbackError);
+                throw new AggregateError([error, rollbackError], 'Could not roll back video move', { cause: rollbackError });
+            }
+            throw error;
+        }
     }
 
     public stopAllMonitors() {
         Array.from(this.monitorMap.entries()).forEach((entry) => {
             entry[1].stop();
         });
+        this.monitorMap.clear();
     }
 }
 

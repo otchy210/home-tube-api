@@ -41,11 +41,16 @@ export const parseUrl = (url: string): { urlPath: string; params?: RequestParams
         return { urlPath: url };
     }
     const urlPath = url.substring(0, charIndex);
+    if (charIndex === url.length - 1) return { urlPath };
     const params = url
         .substring(charIndex + 1)
         .split('&')
-        .map((pairStr) => pairStr.split('='))
-        .reduce<RequestParams>((map, [key, value]) => {
+        .filter(Boolean)
+        .reduce<RequestParams>((map, pair) => {
+            const separator = pair.indexOf('=');
+            if (separator < 1) throw new URIError('Expected a query parameter with a value');
+            const key = pair.slice(0, separator);
+            const value = pair.slice(separator + 1);
             const decodedValue = decodeURIComponent(value.replace(/\+/g, ' '));
             if (map[key] !== undefined) {
                 console.warn(`Duplicate param name is not allowed: "${key}" has "${map[key]}" already / skipped "${decodedValue}"`);
@@ -147,7 +152,13 @@ export const handleRequest = (context: RequestContext, response: ServerResponse,
         return;
     }
 
-    const urlParams = parseUrl(url);
+    let urlParams;
+    try {
+        urlParams = parseUrl(url);
+    } catch {
+        writeBadRequest(response, origin);
+        return;
+    }
     const handler = requestHandlers.get(urlParams.urlPath);
     if (!handler) {
         writeNotFound(response, origin);
@@ -164,7 +175,12 @@ export const handleRequest = (context: RequestContext, response: ServerResponse,
     context.request.on('end', () => {
         if (bodyChunks.length > 0) {
             const bodyBuffer = Buffer.concat(bodyChunks);
-            context.body = JSON.parse(bodyBuffer.toString()) as Json;
+            try {
+                context.body = JSON.parse(bodyBuffer.toString()) as Json;
+            } catch {
+                writeBadRequest(response, origin);
+                return;
+            }
         }
         void handleRequestEnd(context, response, handler);
     });

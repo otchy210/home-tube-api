@@ -6,13 +6,19 @@ import FFmpegWorker, { ConsumeParams } from './FFmpegWorker';
 import { useMetaManager } from './MetaManager';
 
 class SnapshotManager extends FFmpegWorker {
+    private saving = new Set<string>();
+
+    public isRunning(path: string): boolean {
+        return this.saving.has(path) || super.isRunning(path);
+    }
+
     constructor(ffmpeg?: string) {
         super(ffmpeg);
     }
 
     async consume({ path, options }: ConsumeParams): Promise<void> {
-        const metaManager = useMetaManager();
-        const meta = metaManager.getRequiredMeta(path);
+        if (this.saving.has(path)) return;
+        const meta = useMetaManager().getRequiredMeta(path);
         if (!meta) {
             return;
         }
@@ -44,13 +50,15 @@ class SnapshotManager extends FFmpegWorker {
         this.enqueue({ path, options: { position: String(position) } });
     }
 
-    public update(path: string, dataURL: string): Promise<boolean> {
-        const metaManager = useMetaManager();
-        const meta = metaManager.getRequiredMeta(path);
-        if (!meta) {
-            return Promise.resolve(false);
+    public async update(path: string, dataURL: string): Promise<boolean> {
+        const meta = useMetaManager().getRequiredMeta(path);
+        if (!meta || this.isRunning(path)) return false;
+        this.saving.add(path);
+        try {
+            return await this.ffmpeg.updateSnapshot(path, meta, dataURL);
+        } finally {
+            this.saving.delete(path);
         }
-        return this.ffmpeg.updateSnapshot(path, meta, dataURL);
     }
 }
 
@@ -65,12 +73,4 @@ export const useSnapshotManager = (): SnapshotManager => {
         throw new Error('SnapshotManager is not initialized');
     }
     return instance;
-};
-
-export const reinstantiate = (ffmpeg?: string): void => {
-    const current = useSnapshotManager();
-    current.stopMonitoring();
-    const currentQueue = current.getQueue();
-    instance = new SnapshotManager(ffmpeg);
-    currentQueue.forEach((request) => instance.enqueue(request));
 };

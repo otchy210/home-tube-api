@@ -137,6 +137,7 @@ export default class ApiServer {
     }
 
     public close(): ApiServer {
+        useStorageManager().stopAllMonitors();
         stopWorkers();
         this.httpServer.close();
         return this;

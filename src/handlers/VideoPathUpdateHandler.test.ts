@@ -1,6 +1,6 @@
 import { RequestContext, RequestParams } from '../types';
 import * as sru from '../utils/ServerRequestUtils';
-import { BAD_REQUEST, INTERNAL_SERVER_ERROR } from '../utils/ServerResponseUtils';
+import { BAD_REQUEST, CONFLICT, INTERNAL_SERVER_ERROR } from '../utils/ServerResponseUtils';
 import { useStorageManager } from '../videos/StorageManager';
 import { useVideoCollection } from '../videos/VideoCollection';
 import { handleVideoPathUpdate } from './VideoPathUpdateHandler';
@@ -87,10 +87,10 @@ describe('handleVideoPathUpdate', () => {
         expect(operationSpy).toHaveBeenCalledWith('src.mp4', 'destDir/src.mp4');
     });
 
-    it('returns original video values when destination exists', async () => {
+    it.each(['EEXIST', 'EBUSY'])('returns a conflict on %s', async (code) => {
         const video = { path: 'src.mp4' };
         const error = new Error('destDir/src.mp4 exists already') as Error & { code: string };
-        error.code = 'EEXIST';
+        error.code = code;
         jest.spyOn(sru, 'validateAndGetVideo').mockReturnValue(video);
         jest.spyOn(storageManager, 'move').mockRejectedValue(error);
         buildDestPath.mockReturnValue('destDir/src.mp4');
@@ -101,7 +101,7 @@ describe('handleVideoPathUpdate', () => {
                 operation: 'move',
                 buildDestPath,
             })
-        ).resolves.toStrictEqual({ body: video });
+        ).resolves.toStrictEqual({ body: CONFLICT });
     });
 
     it('rejects when operation fails with an unexpected error', async () => {

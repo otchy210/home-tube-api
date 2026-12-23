@@ -1,7 +1,9 @@
-import { existsSync, readFileSync, writeFileSync } from 'fs';
-import { basename, join } from 'path';
+import { lstatSync, readFileSync } from 'fs';
+import { join } from 'path';
 import { isRequiredVideoMeta, VideoMeta } from '../types';
-import { readFile, writeFile } from '../utils/fsPromises';
+import { writeJson } from '../utils/atomicWrite';
+import { readFile } from '../utils/fsPromises';
+import logger from '../utils/logger';
 import { parsePath } from '../utils/PathUtils';
 import FFmpegWorker, { ConsumeParams } from './FFmpegWorker';
 import { useMp4Manager } from './Mp4Manager';
@@ -12,105 +14,84 @@ import { useVideoCollection } from './VideoCollection';
 
 const META_FILE = 'meta.json';
 
-const getMetaPath = (metaDir: string): string => {
-    return join(metaDir, META_FILE);
-};
-
-const enqueuSubTasksAsNeeded = (path: string): void => {
-    // index properties
-    const propertiesManager = usePropertiesManager();
-    const properties = propertiesManager.get(path);
-    // generate thumbnails
+const indexMeta = (path: string, meta: VideoMeta): void => {
+    useVideoCollection().updateMeta({ path }, meta);
     useThumbnailsManager().get(path, 0);
-    // generage snapshot
     useSnapshotManager().get(path);
-    // convert mp4
-    switch (properties.mp4) {
-        case 'processing':
-            useMp4Manager().enqueue({ path });
-            properties.mp4 = 'queued';
-            propertiesManager.update(path, properties);
-            break;
-        case 'queued':
-            useMp4Manager().enqueue({ path });
-            break;
-    }
 };
 
 class MetaManager extends FFmpegWorker {
-    constructor(ffmpeg?: string) {
-        super(ffmpeg);
+    private loading = new Map<string, Promise<VideoMeta>>();
+
+    public isRunning(path: string): boolean {
+        return this.loading.has(path) || super.isRunning(path);
     }
 
     async consume({ path, metaDir }: ConsumeParams): Promise<void> {
         const meta = this.ffmpeg.getMeta(path);
-
-        const metaPath = getMetaPath(metaDir);
-        await writeFile(metaPath, JSON.stringify(meta));
-        const videoCollection = useVideoCollection();
-        videoCollection.updateMeta({ path }, meta);
-        enqueuSubTasksAsNeeded(path);
+        writeJson(join(metaDir, META_FILE), meta);
+        indexMeta(path, meta);
     }
 
-    /**
-     * Returns full VideoMeta if meta file exists.
-     * Otherwize returns only name but enqueue data retrieving job
-     */
     public get(path: string, enqueueIfNoMetaData = true): Promise<VideoMeta> {
-        const { name, metaDir } = parsePath(path);
-        const metaPath = getMetaPath(metaDir);
-        return new Promise((resolve) => {
-            readFile(metaPath)
-                .then((buf) => {
-                    const meta = JSON.parse(buf.toString()) as VideoMeta;
-                    const videoCollection = useVideoCollection();
-                    videoCollection.updateMeta({ path }, meta);
-                    enqueuSubTasksAsNeeded(path);
-                    resolve(meta);
-                })
-                .catch(() => {
-                    if (enqueueIfNoMetaData) {
-                        this.enqueue({
-                            path,
-                        });
-                    }
-                    resolve({
-                        name,
-                    });
-                });
-        });
+        const pending = this.loading.get(path);
+        if (pending) return pending;
+        const read = this.load(path, enqueueIfNoMetaData).finally(() => this.loading.delete(path));
+        this.loading.set(path, read);
+        return read;
     }
 
-    /**
-     * Trys loading meta file synchronously and return it if exists.
-     * Otherwize, returns undefined
-     */
-    public getRequiredMeta(path: string): Required<VideoMeta> | undefined {
-        const { metaDir } = parsePath(path);
-        const metaPath = getMetaPath(metaDir);
-        if (!existsSync(metaPath)) {
-            return;
+    private async load(path: string, enqueueIfNoMetaData: boolean): Promise<VideoMeta> {
+        const { name, metaDir } = parsePath(path);
+        let meta: VideoMeta = { name };
+        try {
+            const data = await readFile(join(metaDir, META_FILE));
+            if (this.stopped) return meta;
+            meta = { ...JSON.parse(data.toString()), name };
+            indexMeta(path, meta);
+        } catch (error) {
+            if (this.stopped) return meta;
+            if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') {
+                if (enqueueIfNoMetaData) this.enqueue({ path });
+            } else {
+                logger.error('Failed to read video metadata', path, error);
+            }
         }
-        const meta = JSON.parse(readFileSync(metaPath).toString()) as VideoMeta;
-        if (!isRequiredVideoMeta(meta)) {
-            return;
+        // Resume interrupted conversions even when meta.json has not been generated yet.
+        try {
+            const { mp4 } = usePropertiesManager().get(path);
+            if (mp4 === 'processing' || mp4 === 'queued') useMp4Manager().enqueue({ path });
+        } catch (error) {
+            logger.error('Failed to load video properties or resume conversion', path, error);
         }
         return meta;
     }
 
-    /**
-     * Assuming the new video has different name from the original and update name field in meta data.
-     * @param path new video path
-     */
-    public rename(path: string) {
-        const meta = this.getRequiredMeta(path);
-        if (!meta) {
-            return;
+    private readMeta(path: string): VideoMeta | undefined {
+        const file = join(parsePath(path).metaDir, META_FILE);
+        if (!lstatSync(file, { throwIfNoEntry: false })) return;
+        try {
+            return JSON.parse(readFileSync(file, 'utf8')) as VideoMeta;
+        } catch (error) {
+            // Generated metadata may still be awaiting re-probing after an interrupted write.
+            if (error instanceof SyntaxError) return;
+            throw error;
         }
-        const { metaDir } = parsePath(path);
-        const metaPath = getMetaPath(metaDir);
-        meta.name = basename(path);
-        writeFileSync(metaPath, JSON.stringify(meta));
+    }
+
+    public getRequiredMeta(path: string): Required<VideoMeta> | undefined {
+        const meta = this.readMeta(path);
+        if (meta && isRequiredVideoMeta(meta)) {
+            return { ...meta, name: parsePath(path).name };
+        }
+    }
+
+    public rename(path: string): void {
+        const meta = this.readMeta(path);
+        const { name, metaDir } = parsePath(path);
+        if (meta && meta.name !== name) {
+            writeJson(join(metaDir, META_FILE), { ...meta, name });
+        }
     }
 }
 
@@ -118,17 +99,6 @@ let instance: MetaManager;
 
 export const initialize = (ffmpeg?: string): void => {
     instance = new MetaManager(ffmpeg);
-};
-
-export const reinstantiate = (ffmpeg?: string): void => {
-    if (instance === undefined) {
-        throw new Error('MetaManager is not initialized');
-    }
-    const current = instance;
-    current.stopMonitoring();
-    const currentQueue = current.getQueue();
-    instance = new MetaManager(ffmpeg);
-    currentQueue.forEach((request) => instance.enqueue(request));
 };
 
 export const useMetaManager = (): MetaManager => {

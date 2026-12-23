@@ -38,9 +38,12 @@ Response body: `VideoDetails`.
 Update stars or tags of a video.
 Query parameter `key` must be specified and request body should contain any of
 `stars` or `tags` fields. The updated properties are returned.
+Use an integer from 1 to 5 for `stars`, an array of strings for `tags`, or `null`
+to clear either field. Invalid edits and attempts to set `mp4` return 400.
 
 ### POST `/rename`
 Rename a file. Requires `key` and `name` query parameters.
+Use a visible file name with a supported video extension, without directory components.
 The response returns the updated `VideoValues` of the renamed file.
 
 ### POST `/move`
@@ -48,10 +51,19 @@ Move a file to another location. Requires `key` and `dest` query parameters.
 Associated metadata in the `.home-tube` folder is moved as well.
 The response returns the updated `VideoValues` of the moved file.
 
+Both rename and move return a new key on success. A conflicting video or
+metadata directory, a queued MP4 job or active processing returns 409.
+Choose another destination or wait for processing to finish. Both operations
+require hard links on the same filesystem. Check the server log on a 500
+response. If rollback failed, preserve both paths and their `.home-tube`
+directories before inspecting the files.
+
 ### POST `/convert`
 Enqueue conversion job. Requires `key` and `type=mp4` parameters.
 Returns `{ status: 'queued' | 'processing' | 'available' }` indicating the
-current conversion state.
+current conversion state. Repeating a request for a pending job returns its
+current state. Check `/details` for completion. On failure, the original remains
+playable. Check the server log, correct the cause and submit the request again.
 
 ### DELETE `/convert`
 Remove a converted file. Requires `key` and `type=mp4` parameters.
@@ -73,8 +85,8 @@ Retrieve a snapshot image. Requires `key` parameter. If no snapshot exists a
 
 ### POST `/snapshot`
 Update the snapshot image for a video. Requires `key` parameter and body
-`{ dataURL: string }` containing a base64 encoded PNG image. Returns `true` on
-success.
+`{ dataURL: string }` containing a base64 encoded PNG image. Returns `true` only after the image is
+saved. A concurrent snapshot write returns 409. A failed save returns 500.
 
 ### GET `/allTags`
 Return all tags with counts.
@@ -127,9 +139,11 @@ Response body: array of `Folder` objects.
 ### POST `/properties`
 動画の star やタグを更新します。
 `key` クエリパラメータを指定し、リクエストボディに `stars` または `tags` を含めます。更新後のプロパティが返されます。
+`stars` は 1〜5 の整数、`tags` は文字列の配列です。各項目を消すときは `null` を指定します。不正な値や `mp4` の指定には 400 を返します。
 
 ### POST `/rename`
 ファイル名を変更します。`key` と `name` クエリパラメータが必要です。
+`name` には対応する動画拡張子を含むファイル名を指定します。隠しファイル名やディレクトリの指定はできません。
 レスポンスとして変更後の `VideoValues` が返されます。
 
 ### POST `/move`
@@ -137,9 +151,12 @@ Response body: array of `Folder` objects.
 動画ファイルとともに `.home-tube` フォルダ内のメタデータも移動されます。
 レスポンスとして移動後の `VideoValues` が返されます。
 
+改名・移動は成功時に新しいキーを返します。移動先の動画や関連ディレクトリとの衝突、MP4 の予約中、動画の処理中は 409 を返します。別の移動先を選ぶか、処理の完了を待ってください。
+両方の操作に、同一ファイルシステム内でハードリンクを作れる環境が必要です。500 が返ったらサーバーログを確認してください。切り戻しにも失敗した場合は、両方の動画と各 `.home-tube` ディレクトリを保全してから内容を確認します。
+
 ### POST `/convert`
 変換ジョブを登録します。`key` と `type=mp4` が必要です。
-`{ status: 'queued' | 'processing' | 'available' }` を返し、現在の変換状態を示します。
+`{ status: 'queued' | 'processing' | 'available' }` を返し、現在の変換状態を示します。予約済みの動画への再要求は現在の状態を返します。完了は `/details` で確認できます。変換に失敗しても元動画を再生できます。サーバーログで原因を確認し、解消後に再度変換を依頼できます。
 
 ### DELETE `/convert`
 変換済みファイルを削除します。`key` と `type=mp4` が必要です。
@@ -156,7 +173,7 @@ Response body: array of `Folder` objects.
 スナップショット画像を取得します。`key` パラメータが必要です。スナップショットが存在しない場合は `no-snapshot.png` が返されます。
 
 ### POST `/snapshot`
-動画のスナップショットを更新します。`key` パラメータと、base64 でエンコードされた PNG 画像を含む `{ dataURL: string }` をボディに指定します。成功すると `true` を返します。
+動画のスナップショットを更新します。`key` パラメータと、base64 でエンコードされた PNG 画像を含む `{ dataURL: string }` をボディに指定します。画像の保存が完了すると `true` を返します。代表画像の保存処理が競合した場合は 409、保存失敗時は 500 を返します。
 
 ### GET `/allTags`
 タグの一覧とそれぞれの件数を返します。

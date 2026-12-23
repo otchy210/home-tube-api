@@ -1,7 +1,7 @@
-import { AnyRequestHandler, Json, RequestContext, RequestHandlerResponse, RequestParams } from '../types';
+import { AnyRequestHandler, RequestContext, RequestHandlerResponse, RequestParams } from '../types';
 import logger from '../utils/logger';
 import { validateAndGetVideo } from '../utils/ServerRequestUtils';
-import { BAD_REQUEST, INTERNAL_SERVER_ERROR, isErrorResponse } from '../utils/ServerResponseUtils';
+import { BAD_REQUEST, CONFLICT, INTERNAL_SERVER_ERROR, isErrorResponse } from '../utils/ServerResponseUtils';
 import { useStorageManager } from '../videos/StorageManager';
 import { useVideoCollection } from '../videos/VideoCollection';
 
@@ -33,9 +33,9 @@ export const handleVideoPathUpdate = async ({ params }: RequestContext, options:
         await storageManager[options.operation](srcPath, destPath);
     } catch (error) {
         const storageError = error as Error & { code?: string };
-        if (storageError.code === 'EEXIST') {
+        if (storageError.code === 'EEXIST' || storageError.code === 'EBUSY') {
             logger.warn(`skip ${options.operation}: ${storageError.message}`);
-            return { body: video as Json };
+            return { body: CONFLICT };
         }
         throw error;
     }

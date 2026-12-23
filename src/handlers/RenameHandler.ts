@@ -1,4 +1,5 @@
-import { dirname, join } from 'path';
+import { basename, dirname, join } from 'path';
+import { isVideoName } from '../videos/StorageMonitor';
 import { handleVideoPathUpdate, VideoPathUpdateHandler } from './VideoPathUpdateHandler';
 
 export const renameHandler: VideoPathUpdateHandler = {
@@ -7,7 +8,9 @@ export const renameHandler: VideoPathUpdateHandler = {
         handleVideoPathUpdate(context, {
             operation: 'rename',
             buildDestPath: (srcPath, params) => {
-                return typeof params.name === 'string' && params.name ? join(dirname(srcPath), params.name) : undefined;
+                const { name } = params;
+                if (typeof name !== 'string' || basename(name) !== name || !isVideoName(name)) return;
+                return join(dirname(srcPath), name);
             },
         }),
 };
