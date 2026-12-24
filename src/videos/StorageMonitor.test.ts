@@ -1,4 +1,6 @@
-import { execSync } from 'child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import StorageMonitor, { getExtension, readDir } from './StorageMonitor';
 
 describe('getExtension', () => {
@@ -23,18 +25,28 @@ describe('readDir', () => {
 });
 
 describe('StorageMonitor', () => {
-    const tmp = `tmp/${Math.random().toString(32).substring(2)}`;
+    let root: string;
+    let original: string;
+    let added: string;
 
-    beforeAll(() => {
-        execSync(`mkdir -p ${tmp}/storage2/a/b/a`);
-        execSync(`mkdir -p ${tmp}/storage2/b`);
-        execSync(`touch ${tmp}/storage2/a/b/a/test-movie.mp4`);
-        execSync(`touch ${tmp}/storage2/b/test-movie.avi`);
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), 'storage-monitor-'));
+        const nested = join(root, 'a', 'b', 'a');
+        original = join(nested, 'test-movie.mp4');
+        added = join(nested, 'test-movie2.mp4');
+        mkdirSync(nested, { recursive: true });
+        mkdirSync(join(root, 'b'));
+        writeFileSync(original, '');
+        writeFileSync(join(root, 'b', 'test-movie.avi'), '');
+    });
+
+    afterEach(() => {
+        rmSync(root, { recursive: true, force: true });
     });
 
     it('retrieves initial data', (done) => {
         const listener = jest.fn();
-        const worker = new StorageMonitor(`${tmp}/storage2`, 1, listener);
+        const worker = new StorageMonitor(root, 1, listener);
         worker.start().then((result) => {
             expect(result.size).toBe(2);
             worker.stop();
@@ -44,38 +56,32 @@ describe('StorageMonitor', () => {
 
     it('monitors file creation and deletion', (done) => {
         const listener = jest.fn();
-        const worker = new StorageMonitor(`${tmp}/storage2`, 0.1, listener);
+        const worker = new StorageMonitor(root, 0.1, listener);
         worker.start().then(() => {
             expect(listener).toHaveBeenCalledTimes(1);
             listener.mockReset();
         });
         setTimeout(() => {
-            execSync(`touch ${tmp}/storage2/a/b/a/test-movie2.mp4`);
+            writeFileSync(added, '');
         }, 100);
         setTimeout(() => {
             expect(listener).toHaveBeenCalledTimes(1);
-            expect(listener).toHaveBeenCalledWith<[Set<string>, Set<string>]>(new Set([`${tmp}/storage2/a/b/a/test-movie2.mp4`]), new Set<string>());
+            expect(listener).toHaveBeenCalledWith(new Set([added]), new Set());
             listener.mockReset();
         }, 300);
         setTimeout(() => {
-            execSync(`rm ${tmp}/storage2/a/b/a/*.mp4`);
+            rmSync(original);
+            rmSync(added);
         }, 400);
         setTimeout(() => {
             expect(listener).toHaveBeenCalledTimes(1);
-            expect(listener).toHaveBeenCalledWith<[Set<string>, Set<string>]>(
-                new Set<string>(),
-                new Set([`${tmp}/storage2/a/b/a/test-movie.mp4`, `${tmp}/storage2/a/b/a/test-movie2.mp4`])
-            );
+            expect(listener).toHaveBeenCalledWith(new Set(), new Set([original, added]));
             listener.mockReset();
         }, 700);
         setTimeout(() => {
             worker.stop();
             done();
         }, 800);
-    });
-
-    afterAll(() => {
-        execSync(`rm -rf ${tmp}`);
     });
 });
 

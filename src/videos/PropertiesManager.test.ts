@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { VideoProperties } from '../types';
 import { usePropertiesManager } from './PropertiesManager';
 
@@ -17,16 +20,18 @@ describe('PropertiesManager', () => {
         });
     });
     describe('update', () => {
-        it('update properties file properly', () => {
-            const path = 'test/storage1/test-movie.mp4';
-            const origProperties = propertiesManager.get(path);
-            const updatedProperties = {
-                stars: 1,
-                tags: ['tagA', 'tagB', 'tagC'],
-            } as VideoProperties;
-            propertiesManager.update(path, updatedProperties);
-            expect(propertiesManager.get(path)).toStrictEqual(updatedProperties);
-            propertiesManager.update(path, origProperties);
+        it('updates an existing properties file', () => {
+            const root = mkdtempSync(join(tmpdir(), 'properties-manager-'));
+            try {
+                const path = join(root, 'test-movie.mp4');
+                writeFileSync(path, '');
+                propertiesManager.update(path, { stars: 5, tags: ['original'] });
+                const updatedProperties: VideoProperties = { stars: 1, tags: ['tagA', 'tagB', 'tagC'] };
+                propertiesManager.update(path, updatedProperties);
+                expect(propertiesManager.get(path)).toStrictEqual(updatedProperties);
+            } finally {
+                rmSync(root, { recursive: true, force: true });
+            }
         });
     });
 });
