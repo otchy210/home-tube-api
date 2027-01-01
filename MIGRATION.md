@@ -4,7 +4,7 @@
 
 ## Before you start
 
-- Use the repository command below for the tag editors described here. The published 0.17.0 CLI uses the earlier FFmpeg writer. Check `home-tube-migrate --help` before using a global installation. Pair this API with HomeTube Web 0.12.x.
+- Install the migration command with `npm install --global @otchy/home-tube-api@0.18.0` or use the repository command below. Check `home-tube-migrate --help` for the rollback preview option. Pair this API with HomeTube Web 0.12.x.
 - Install Node.js 26 or later and FFmpeg with ffprobe. Both tools can be on your PATH, or use `--ffmpeg PATH` with a sibling ffprobe.
 - **Stop HomeTube and other writers** before applying, resuming or rolling back. Pause external optimization, file synchronization and other changes to this root until verification finishes. Keep the storage mounted in the same location.
 - Have a recoverable backup. Choose a new or empty private backup directory outside **all** watched folders. When there are videos to migrate, `--apply` creates missing parent directories and the backup directory after checking paths and available space. The tool saves independent, byte-checked copies of the affected videos and managed files there. Keep the entire directory for recovery on durable storage.

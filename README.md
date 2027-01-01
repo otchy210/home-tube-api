@@ -2,7 +2,7 @@
 
 API Server for HomeTube.
 
-Use API 0.17.x with HomeTube Web 0.12.x. Configuration validation errors now return HTTP 400. Video summaries expose the duration category as `lengthTag`, and details report playback seconds in `length` when available. See the [API reference](https://github.com/otchy210/home-tube-api/blob/main/API.md). Older libraries open read-only. To install the separate migration command, run `npm install --global @otchy/home-tube-api@0.17.0` and read the [migration and recovery guide](MIGRATION.md) before making changes.
+Use API 0.18.x with HomeTube Web 0.12.x. The migration command edits MP4, MOV and WebM tags directly and can preview both migration and rollback. The [HTTP API](https://github.com/otchy210/home-tube-api/blob/main/API.md) remains compatible with 0.17.x. Older libraries open read-only. To install the separate migration command, run `npm install --global @otchy/home-tube-api@0.18.0` and read the [migration and recovery guide](MIGRATION.md) before making changes.
 
 ## Repository overview
 
@@ -70,7 +70,7 @@ $ git config --local core.hooksPath .githooks
 
 ### 動画処理
 
-API 0.17 系は Web 0.12 系と組み合わせてください。設定の検証エラーには HTTP 400 を返します。長さの区分は `lengthTag`、解析済みの動画の再生秒数は詳細の `length` で取得できます。詳しくは [API リファレンス](https://github.com/otchy210/home-tube-api/blob/main/API.md)を参照してください。移行コマンドは `npm install --global @otchy/home-tube-api@0.17.0` で導入できます。まず `home-tube-migrate --help` で使い方を確認してください。
+API 0.18 系は Web 0.12 系と組み合わせてください。移行コマンドは MP4・MOV・WebM のタグを直接編集し、移行と切り戻しの両方を事前に検査できます。[HTTP API](https://github.com/otchy210/home-tube-api/blob/main/API.md) は 0.17 系と互換性があります。移行コマンドは `npm install --global @otchy/home-tube-api@0.18.0` で導入できます。まず `home-tube-migrate --help` で使い方を確認してください。
 
 `ffmpeg` と `ffprobe` をインストールしてください。HomeTube は動画全体の `home_tube_video_id` と同じ親にある `.home-tube/<UUID>/` を対応付けます。起動時と 10 分ごとに有効なルートをまとめて走査し、メモリ上に索引を作ります。重複・欠落・競合は自動修復しません。ライブラリのコピー時には隠しフォルダを含めてください。
 
