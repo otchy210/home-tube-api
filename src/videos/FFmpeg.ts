@@ -1,15 +1,15 @@
-import { execFileSync, spawnSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { existsSync, renameSync, statSync } from 'fs';
-import { mkdtemp, rm } from 'fs/promises';
+import { mkdtemp, rm, readdir } from 'fs/promises';
 import { tmpdir } from 'os';
-import { basename, join } from 'path';
-import { CONVERTED_MP4, SNAPSHOT, THUMBNAIL } from '../const';
-import { VideoMeta } from '../types';
+import { join } from 'path';
+import { SNAPSHOT, THUMBNAIL } from '../const';
+import { AnalyzedVideo, VideoMeta } from '../types';
 import { execFilePromise } from '../utils/ChildProcessUtils';
 import { copyFile, mkdir, writeFile } from '../utils/fsPromises';
 import logger from '../utils/logger';
-import { parsePath } from '../utils/PathUtils';
-import { formatTimeInSecond } from '../utils/TimeUtils';
+import { probeVideoMeta } from './VideoIdentity';
+import { currentMetaDir, locations, assertWritable } from './VideoLocation';
 
 const withTempDir = async <T>(prefix: string, run: (dir: string) => Promise<T>): Promise<T> => {
     const dir = await mkdtemp(prefix);
@@ -21,7 +21,7 @@ const withTempDir = async <T>(prefix: string, run: (dir: string) => Promise<T>):
 };
 
 export const createSourceGuard = (path: string) => {
-    const stale = () => Object.assign(new Error('Source video missing or changed during conversion'), { code: 'ESTALE' });
+    const stale = () => Object.assign(new Error('Source video missing or changed during processing'), { code: 'ESTALE' });
     const initial = statSync(path, { bigint: true, throwIfNoEntry: false });
     if (!initial?.isFile()) {
         throw stale();
@@ -44,13 +44,23 @@ export const createSourceGuard = (path: string) => {
 // Stage on the destination filesystem. Readers must never see an incomplete copy.
 const generateFiles = async (path: string, signal: AbortSignal | undefined, generate: (dir: string) => Promise<string[]>, replace = true): Promise<boolean> => {
     const assertUnchanged = createSourceGuard(path);
-    const { metaDir } = parsePath(path);
+    const binding = locations.get(path);
+    const metaDir = currentMetaDir(path);
+    const assertTarget = () => {
+        assertUnchanged();
+        if (binding) {
+            assertWritable(path);
+            const current = locations.get(path);
+            if (current?.key !== binding.key || current.directoryId !== binding.directoryId) throw new Error('Video registration changed');
+        }
+    };
+    assertTarget();
     try {
         return await withTempDir(join(tmpdir(), 'home-tube-'), async (work) => {
             const names = await generate(work);
             signal?.throwIfAborted();
-            assertUnchanged();
-            await mkdir(metaDir, { recursive: true });
+            assertTarget();
+            if (!binding) await mkdir(metaDir, { recursive: true });
             await withTempDir(join(metaDir, '.pending-'), async (stage) => {
                 for (const name of names) {
                     const output = join(work, name);
@@ -65,7 +75,7 @@ const generateFiles = async (path: string, signal: AbortSignal | undefined, gene
                     }
                     const destination = join(metaDir, name);
                     signal?.throwIfAborted();
-                    assertUnchanged();
+                    assertTarget();
                     if (replace || !existsSync(destination)) {
                         renameSync(pending, destination);
                     }
@@ -75,38 +85,8 @@ const generateFiles = async (path: string, signal: AbortSignal | undefined, gene
         });
     } finally {
         // Never report success or failure for a different video at the same path.
-        assertUnchanged();
+        assertTarget();
     }
-};
-
-const parseMetaDuration = (line: string): { duration: string; length: number } => {
-    const duration = line.trim().split(' ')[1].split(',')[0];
-    const [hours, mins, secs] = duration.split(':');
-    const length = parseInt(hours) * 3600 + parseInt(mins) * 60 + parseFloat(secs);
-    return { duration: formatTimeInSecond(length), length };
-};
-
-const parseMetaVideo = (line: string): { vcodec: string; width: number; height: number } => {
-    const vcodec = line.trim().split(' ')[3];
-    const match = /, ([\d]{2,4})x([\d]{2,4})/.exec(line) as RegExpExecArray;
-    const width = parseInt(match[1]);
-    const height = parseInt(match[2]);
-    return { vcodec, width, height };
-};
-
-const parseMetaAudio = (line: string): { acodec: string } => {
-    const acodec = line.trim().split(' ')[3];
-    return { acodec };
-};
-
-const getMetaStats = (path: string) => {
-    const stats = statSync(path);
-    const fileSize = stats.size;
-    const mtime = stats.mtime.getTime();
-    return {
-        fileSize,
-        mtime,
-    };
 };
 
 export const formatSeekTime = (positoin: number): string => {
@@ -156,39 +136,21 @@ export default class FFmpeg {
     }
 
     public getMeta(path: string): VideoMeta {
-        // Probing with no output file writes the stream metadata to stderr and exits with status 1.
-        const probe = spawnSync(this.ffmpeg, ['-nostdin', '-i', path], { encoding: 'utf8' });
-        if (probe.error) {
-            throw probe.error;
-        }
-        let metaDuration = {};
-        let metaVideo = {};
-        let metaAudio = {};
-        probe.stderr.split('\n').forEach((line) => {
-            if (line.includes('  Duration: ')) {
-                metaDuration = parseMetaDuration(line);
-            } else if (line.includes(': Video: ')) {
-                metaVideo = parseMetaVideo(line);
-            } else if (line.includes(': Audio: ')) {
-                metaAudio = parseMetaAudio(line);
-            }
-        });
-        const metaStats = getMetaStats(path);
-        const name = basename(path);
-        return { name, ...metaDuration, ...metaVideo, ...metaAudio, ...metaStats };
+        return probeVideoMeta(path, this.ffmpeg);
     }
 
-    public createThumbnails(path: string, meta: Required<VideoMeta>): Promise<boolean> {
+    public createThumbnails(path: string, meta: AnalyzedVideo): Promise<boolean> {
         if (!meta.height || !meta.width || !meta.length) {
             return Promise.resolve(false);
         }
-        const length = Math.floor(meta.length);
         return generateFiles(path, this.signal, async (dir) => {
             const scale = meta.width >= meta.height ? `${THUMBNAIL.SIZE}:-1` : `-1:${THUMBNAIL.SIZE}`;
-            await this.run(['-i', path, '-vf', `scale=${scale},fps=1`, join(dir, '%04d.png')]);
+            await this.run(['-i', path, '-vf', `scale=${scale},fps=1:round=up`, join(dir, '%04d.png')]);
+            const length = (await readdir(dir)).filter((name) => /^\d+[.]png$/.test(name)).length;
+            if (!length || Math.ceil(length / THUMBNAIL.ROW_SIZE) < Math.ceil(meta.length / 60)) throw new Error('Incomplete preview frames');
             const outputFiles: string[] = [];
-            for (let i = 1; i < length; i += THUMBNAIL.ROW_SIZE) {
-                const count = Math.min(length - i, THUMBNAIL.ROW_SIZE);
+            for (let i = 1; i <= length; i += THUMBNAIL.ROW_SIZE) {
+                const count = Math.min(length - i + 1, THUMBNAIL.ROW_SIZE);
                 const args: string[] = [];
                 for (let n = 0; n < count; n++) {
                     args.push('-i', join(dir, `${String(i + n).padStart(4, '0')}.png`));
@@ -204,7 +166,7 @@ export default class FFmpeg {
         });
     }
 
-    private renderSnapshot(path: string, meta: Required<VideoMeta>, options: { seekTime: number } | { dataURL: string }): Promise<boolean> {
+    private renderSnapshot(path: string, meta: AnalyzedVideo, options: { seekTime: number } | { dataURL: string }): Promise<boolean> {
         const manual = 'dataURL' in options;
         return generateFiles(
             path,
@@ -226,21 +188,14 @@ export default class FFmpeg {
         );
     }
 
-    public createSnapshot(path: string, meta: Required<VideoMeta>, position?: number): Promise<boolean> {
+    public createSnapshot(path: string, meta: AnalyzedVideo, position?: number): Promise<boolean> {
         if (!meta.height || !meta.width || !meta.length) {
             return Promise.resolve(false);
         }
         return this.renderSnapshot(path, meta, { seekTime: position ?? Math.floor(meta.length / 2) });
     }
 
-    public updateSnapshot(path: string, meta: Required<VideoMeta>, dataURL: string): Promise<boolean> {
+    public updateSnapshot(path: string, meta: AnalyzedVideo, dataURL: string): Promise<boolean> {
         return this.renderSnapshot(path, meta, { dataURL });
-    }
-
-    public convertToMp4(path: string): Promise<boolean> {
-        return generateFiles(path, this.signal, async (dir) => {
-            await this.run(['-i', path, '-vf', 'bwdif=0:-1:1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', join(dir, CONVERTED_MP4)]);
-            return [CONVERTED_MP4];
-        });
     }
 }

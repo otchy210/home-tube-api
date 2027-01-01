@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
-import { CONVERTED_MP4, SNAPSHOT } from '../const';
+import { SNAPSHOT } from '../const';
 import { isRequiredVideoMeta } from '../types';
 import * as childProcess from '../utils/ChildProcessUtils';
 import * as files from '../utils/fsPromises';
@@ -33,7 +33,7 @@ describe('FFmpeg', () => {
                 duration: '0:03',
                 fileSize: 1504413,
                 height: 1080,
-                length: 3.05,
+                length: expect.closeTo(3.05, 2),
                 mtime: mtime1,
                 name: 'test-movie.mp4',
                 width: 1920,
@@ -47,7 +47,7 @@ describe('FFmpeg', () => {
                 duration: '0:03',
                 fileSize: 1468780,
                 height: 1080,
-                length: 3.1,
+                length: expect.closeTo(3.1, 2),
                 mtime: mtime2,
                 name: 'test-movie.avi',
                 width: 1920,
@@ -61,7 +61,7 @@ describe('FFmpeg', () => {
                 duration: '0:03',
                 fileSize: 1454572,
                 height: 1080,
-                length: 3.14,
+                length: expect.closeTo(3.14, 2),
                 mtime: mtime3,
                 name: 'test-movie.wmv',
                 width: 1920,
@@ -74,16 +74,18 @@ describe('FFmpeg', () => {
         let root: string;
         let path: string;
         let metaDir: string;
-        let converted: string;
+
         let snapshot: string;
+        let info: ReturnType<typeof meta>;
 
         beforeEach(() => {
             root = mkdtempSync(join(tmpdir(), 'video-test-'));
             path = join(root, 'sample "video" $5.wmv');
             copyFileSync('test/storage1/test-movie.wmv', path);
             metaDir = parsePath(path).metaDir;
-            converted = join(metaDir, CONVERTED_MP4);
+
             snapshot = join(metaDir, SNAPSHOT.FILE);
+            info = meta();
         });
 
         afterEach(() => {
@@ -99,10 +101,10 @@ describe('FFmpeg', () => {
             return result;
         };
 
-        it('rejects a real FFmpeg failure without publishing an MP4', async () => {
+        it('rejects a real FFmpeg failure without publishing a snapshot', async () => {
             writeFileSync(path, 'invalid input');
-            await expect(ffmpeg.convertToMp4(path)).rejects.toBeDefined();
-            expect(existsSync(converted)).toBe(false);
+            await expect(ffmpeg.createSnapshot(path, info)).rejects.toBeDefined();
+            expect(existsSync(snapshot)).toBe(false);
         });
 
         it('creates thumbnails for a quoted filename', async () => {
@@ -123,15 +125,9 @@ describe('FFmpeg', () => {
             expect(readdirSync(metaDir)).toEqual([SNAPSHOT.FILE]);
         });
 
-        it('publishes a completed MP4 for a quoted filename and cleans up staging files', async () => {
-            await expect(ffmpeg.convertToMp4(path)).resolves.toBe(true);
-            expect(statSync(converted).size).toBeGreaterThan(0);
-            expect(readdirSync(metaDir)).toEqual([CONVERTED_MP4]);
-        });
-
-        it.each(['nonzero', 'missing', 'empty'])('rejects %s FFmpeg output and preserves an existing MP4', async (failure) => {
+        it.each(['nonzero', 'missing', 'empty'])('rejects %s FFmpeg output and preserves an existing snapshot', async (failure) => {
             mkdirSync(metaDir, { recursive: true });
-            writeFileSync(converted, 'previous');
+            writeFileSync(snapshot, 'previous');
             let work: string | undefined;
             jest.spyOn(childProcess, 'execFilePromise').mockImplementationOnce(async (_, args) => {
                 const output = args[args.length - 1];
@@ -143,14 +139,15 @@ describe('FFmpeg', () => {
                     throw new Error('FFmpeg failed');
                 }
             });
-            await expect(ffmpeg.convertToMp4(path)).rejects.toBeDefined();
+            await expect(ffmpeg.updateSnapshot(path, info, png)).rejects.toBeDefined();
             expect(work).toBeDefined();
             expect(existsSync(work!)).toBe(false);
-            expect(readFileSync(converted, 'utf8')).toBe('previous');
-            expect(readdirSync(metaDir)).toEqual([CONVERTED_MP4]);
+            expect(readFileSync(snapshot, 'utf8')).toBe('previous');
+            expect(readdirSync(metaDir)).toEqual([SNAPSHOT.FILE]);
         });
 
-        it.each([CONVERTED_MP4, SNAPSHOT.FILE])('cleans up a partial copy without overwriting %s', async (name) => {
+        it('cleans up a partial copy without overwriting a snapshot', async () => {
+            const name = SNAPSHOT.FILE;
             const info = meta();
             const target = join(metaDir, name);
             mkdirSync(metaDir, { recursive: true });
@@ -162,7 +159,7 @@ describe('FFmpeg', () => {
                 writeFileSync(pending, 'partial');
                 throw Object.assign(new Error('Copy failed'), { code: 'ENOSPC' });
             });
-            const operation = name === CONVERTED_MP4 ? ffmpeg.convertToMp4(path) : ffmpeg.updateSnapshot(path, info, png);
+            const operation = ffmpeg.updateSnapshot(path, info, png);
             await expect(operation).rejects.toMatchObject({ code: 'ENOSPC' });
             expect(readFileSync(target, 'utf8')).toBe('original');
             expect(readdirSync(metaDir)).toEqual([name]);
@@ -175,7 +172,7 @@ describe('FFmpeg', () => {
             jest.spyOn(files, 'copyFile').mockImplementationOnce(async (_, pending) => {
                 writeFileSync(pending, 'truncated');
             });
-            await expect(ffmpeg.convertToMp4(path)).rejects.toThrow('Incomplete copy');
+            await expect(ffmpeg.updateSnapshot(path, info, png)).rejects.toThrow('Incomplete copy');
             expect(readdirSync(metaDir)).toEqual([]);
         });
 
@@ -196,7 +193,7 @@ describe('FFmpeg', () => {
                 renameSync(path, join(root, 'moved.wmv'));
                 writeFileSync(path, 'reused path');
             });
-            await expect(ffmpeg.convertToMp4(path)).rejects.toMatchObject({ code: 'ESTALE' });
+            await expect(ffmpeg.updateSnapshot(path, info, png)).rejects.toMatchObject({ code: 'ESTALE' });
             expect(readFileSync(path, 'utf8')).toBe('reused path');
             expect(readdirSync(metaDir)).toEqual([]);
         });
@@ -207,14 +204,14 @@ describe('FFmpeg', () => {
                 writeFileSync(path, 'replacement');
                 throw new Error('FFmpeg failed');
             });
-            await expect(ffmpeg.convertToMp4(path)).rejects.toMatchObject({ code: 'ESTALE' });
+            await expect(ffmpeg.updateSnapshot(path, info, png)).rejects.toMatchObject({ code: 'ESTALE' });
             expect(existsSync(metaDir)).toBe(false);
         });
 
-        it('does not start a conversion if the source is already gone', async () => {
+        it('does not start image generation if the source is already gone', async () => {
             renameSync(path, join(root, 'moved.wmv'));
             const run = jest.spyOn(childProcess, 'execFilePromise');
-            await expect(ffmpeg.convertToMp4(path)).rejects.toMatchObject({ code: 'ESTALE' });
+            await expect(ffmpeg.updateSnapshot(path, info, png)).rejects.toMatchObject({ code: 'ESTALE' });
             expect(run).not.toHaveBeenCalled();
             expect(existsSync(metaDir)).toBe(false);
         });

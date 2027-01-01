@@ -11,18 +11,18 @@ export const thumbnailsHandler: RequestHandler & { get: RequestMethod } = {
             return { body: video };
         }
         const { minute } = params as RequestParams;
-        if (typeof minute !== 'number') {
+        if (typeof minute !== 'number' || !Number.isSafeInteger(minute) || minute < 0) {
             return { body: BAD_REQUEST };
         }
         const thumbnailsManager = useThumbnailsManager();
         const path = video.path as string;
-        const thumbnailsPath = thumbnailsManager.get(path, minute);
+        const thumbnailsPath = thumbnailsManager.get(path, minute, !video.readOnly);
         if (!thumbnailsPath) {
             return { body: NOT_FOUND };
         }
         const response: StaticFileResponse = {
             path: thumbnailsPath,
         };
-        return { body: response, maxAge: 60 * 60 * 24 };
+        return { body: response };
     },
 };

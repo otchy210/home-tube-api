@@ -1,9 +1,9 @@
-import { existsSync } from 'fs';
+import { lstatSync } from 'fs';
 import { join } from 'path';
 import { SNAPSHOT } from '../const';
-import { parsePath } from '../utils/PathUtils';
 import FFmpegWorker, { ConsumeParams } from './FFmpegWorker';
 import { useMetaManager } from './MetaManager';
+import { currentMetaDir, canWrite } from './VideoLocation';
 
 class SnapshotManager extends FFmpegWorker {
     private saving = new Set<string>();
@@ -35,12 +35,12 @@ class SnapshotManager extends FFmpegWorker {
      * Otherwize returns empty string but enqueue data processing job
      */
     public get(path: string, enqueueIfNoFile = true): string {
-        const { metaDir } = parsePath(path);
+        const metaDir = currentMetaDir(path);
         const snapshotPath = join(metaDir, SNAPSHOT.FILE);
-        if (existsSync(snapshotPath)) {
+        if (lstatSync(snapshotPath, { throwIfNoEntry: false })?.isFile()) {
             return snapshotPath;
         }
-        if (enqueueIfNoFile) {
+        if (enqueueIfNoFile && canWrite(path)) {
             this.enqueue({ path });
         }
         return '';
@@ -52,7 +52,7 @@ class SnapshotManager extends FFmpegWorker {
 
     public async update(path: string, dataURL: string): Promise<boolean> {
         const meta = useMetaManager().getRequiredMeta(path);
-        if (!meta || this.isRunning(path)) return false;
+        if (!meta || !canWrite(path) || this.isRunning(path)) return false;
         this.saving.add(path);
         try {
             return await this.ffmpeg.updateSnapshot(path, meta, dataURL);

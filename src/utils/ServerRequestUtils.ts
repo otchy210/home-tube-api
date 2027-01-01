@@ -1,7 +1,7 @@
 import { Values } from '@otchy/sim-doc-db/dist/types';
 import { ErrorResponse, RequestParams } from '../types';
 import logger from '../utils/logger';
-import { BAD_REQUEST } from '../utils/ServerResponseUtils';
+import { BAD_REQUEST, NOT_FOUND } from '../utils/ServerResponseUtils';
 import { useVideoCollection } from '../videos/VideoCollection';
 
 export const validateAndGetVideo = (params: RequestParams | undefined): Values | ErrorResponse => {
@@ -18,7 +18,7 @@ export const validateAndGetVideo = (params: RequestParams | undefined): Values |
         video = videoCollection.get(key);
     } catch {
         logger.info(`Video not found: ${key}`);
-        return BAD_REQUEST;
+        return NOT_FOUND;
     }
     return video.values;
 };

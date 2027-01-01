@@ -3,25 +3,27 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import request from 'supertest';
 import ApiServer from './ApiServer';
-import { CONVERTED_MP4 } from './const';
 import { parsePath } from './utils/PathUtils';
-import { sha256 } from './utils/StringUtils';
 import { useVideoCollection } from './videos/VideoCollection';
+import { locations, locate, sourceStamp } from './videos/VideoLocation';
 
 describe('ApiServer', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'home-tube-api-'));
     const video = join(tmp, 'test movie 100%.mp4');
-    const key = sha256(video.normalize());
+    let key: string;
     const { metaDir } = parsePath(video);
 
     let apiServer: ApiServer;
     beforeAll(async () => {
-        apiServer = new ApiServer({ port: 0, appConfig: join(tmp, 'config.json') });
+        apiServer = new ApiServer({ port: 0, host: '127.0.0.1', appConfig: join(tmp, 'config.json') });
         await apiServer.start();
         const source = 'test/storage1/test-movie.mp4';
         cpSync(source, video);
         cpSync(parsePath(source).metaDir, metaDir, { recursive: true });
-        useVideoCollection().add(video);
+        const binding = locate(tmp, video, sourceStamp(video));
+        key = binding.key;
+        locations.set(video, binding);
+        useVideoCollection().add(video, key);
     });
     it('returns 404 for unknown path', async () => {
         await request(apiServer.getHttpServer()).get('/dummy').expect(404);
@@ -39,13 +41,15 @@ describe('ApiServer', () => {
     it('/snapshot serves the packaged fallback image from any working directory', async () => {
         const pending = join(tmp, 'pending.mp4');
         cpSync(video, pending);
-        useVideoCollection().add(pending);
+        const binding = locate(tmp, pending, sourceStamp(pending));
+        locations.set(pending, binding);
+        useVideoCollection().add(pending, binding.key);
         const expected = readFileSync(join(__dirname, '..', 'images', 'no-snapshot.png'));
         const cwd = jest.spyOn(process, 'cwd').mockReturnValue(tmp);
         try {
             const response = await request(apiServer.getHttpServer())
                 .get('/snapshot')
-                .query({ key: sha256(pending.normalize()) })
+                .query({ key: binding.key })
                 .expect(200)
                 .expect('Content-Type', 'image/png');
             expect(response.body).toEqual(expected);
@@ -53,12 +57,12 @@ describe('ApiServer', () => {
             cwd.mockRestore();
         }
     });
-    it('/video serves byte ranges from the original and converted videos', async () => {
+    it('/video serves byte ranges from the original even with an old converted copy', async () => {
         const getRange = () => request(apiServer.getHttpServer()).get('/video').query({ key }).set('Range', 'bytes=0-63').expect(206);
         expect((await getRange()).body).toEqual(readFileSync(video).subarray(0, 64));
         const converted = Buffer.alloc(128, 7);
-        writeFileSync(join(metaDir, CONVERTED_MP4), converted);
-        expect((await getRange()).body).toEqual(converted.subarray(0, 64));
+        writeFileSync(join(metaDir, 'converted.mp4'), converted);
+        expect((await getRange()).body).toEqual(readFileSync(video).subarray(0, 64));
     });
     afterAll(() => {
         apiServer.close();

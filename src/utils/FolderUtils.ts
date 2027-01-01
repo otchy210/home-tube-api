@@ -12,7 +12,7 @@ export const listFolders = (path: string): Folder => {
             if (!dirent.isDirectory()) {
                 return;
             }
-            if (dirent.name === META_DIR) {
+            if (dirent.name.toLowerCase() === META_DIR) {
                 return;
             }
             const childPath = join(path, dirent.name);

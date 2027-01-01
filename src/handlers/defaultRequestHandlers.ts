@@ -1,7 +1,6 @@
 import { AnyRequestHandler } from '../types';
 import { allTagsHandler } from './AllTagsHandler';
 import { appConfigHandler } from './AppConfigHandler';
-import { convertHandler } from './ConvertHandler';
 import { detailsHandler } from './DetailsHandler';
 import { foldersHandler } from './FoldersHandler';
 import { moveHandler } from './MoveHandler';
@@ -19,7 +18,6 @@ export const defaultRequestHandlers: AnyRequestHandler[] = [
     detailsHandler,
     snapshotHandler,
     propertiesHandler,
-    convertHandler,
     videoHandler,
     thumbnailsHandler,
     allTagsHandler,

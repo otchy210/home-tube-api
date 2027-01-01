@@ -4,6 +4,10 @@ This document describes the HTTP endpoints exposed by the HomeTube API server.
 All responses are JSON unless otherwise noted. Many endpoints require a video
 `key` parameter which can be obtained from search results.
 
+Search results (`values`) and details include `key` and `readOnly`. Pass the exact key once. A registered video's key is `v1.<UUID>` and remains valid across moves and renames. A `legacy.<UUID>` key is temporary and can expire after a rescan or restart. Save a new bookmark after [migration](MIGRATION.md). Path-based bookmarks are retired. An unknown, expired or ambiguous key returns 404. Edits to read-only videos return 403. Library requests wait for the initial scan. Configuration and status remain available.
+
+The API no longer exposes conversion endpoints, jobs or the `mp4` field. Media responses use `Cache-Control: no-store`.
+
 ## Endpoints
 
 ### GET `/appConfig`
@@ -51,33 +55,21 @@ Move a file to another location. Requires `key` and `dest` query parameters.
 Associated metadata in the `.home-tube` folder is moved as well.
 The response returns the updated `VideoValues` of the moved file.
 
-Both rename and move return a new key on success. A conflicting video or
-metadata directory, a queued MP4 job or active processing returns 409.
+Rename and move return the **same key** with the updated path and name.
+A conflicting destination, a scan or active processing returns 409.
+A read-only or unverified destination returns 403.
 Choose another destination or wait for processing to finish. Both operations
 require hard links on the same filesystem. Check the server log on a 500
 response. If rollback failed, preserve both paths and their `.home-tube`
 directories before inspecting the files.
 
-### POST `/convert`
-Enqueue conversion job. Requires `key` and `type=mp4` parameters.
-Returns `{ status: 'queued' | 'processing' | 'available' }` indicating the
-current conversion state. Repeating a request for a pending job returns its
-current state. Check `/details` for completion. On failure, the original remains
-playable. Check the server log, correct the cause and submit the request again.
-
-### DELETE `/convert`
-Remove a converted file. Requires `key` and `type=mp4` parameters.
-Returns `{ status: 'unavailable' | 'queued' | 'processing' | 'available' }`.
-
 ### GET `/video`
-Download the video file. When an MP4 file has been converted it will be served
-instead of the original file. Requires `key` parameter.
-The response body is a static file stream.
+Stream the original video for `key`. Byte ranges are supported.
 
 ### GET `/thumbnails`
 Return a thumbnails image. Requires `key` and `minute` parameters where `minute`
 represents the start minute of the thumbnails. The response is a static JPEG
-file with cache header.
+file. Missing images return 404.
 
 ### GET `/snapshot`
 Retrieve a snapshot image. Requires `key` parameter. If no snapshot exists a
@@ -97,7 +89,7 @@ Return status of workers and storages.
 Response body: `ServerStatus`.
 
 ### GET `/folders`
-List enabled storage folders recursively. `.home-tube` directories are
+List move destinations in fully migrated, writable, nonempty roots. `.home-tube` directories are
 ignored.
 
 Response body: array of `Folder` objects.
@@ -108,6 +100,10 @@ Response body: array of `Folder` objects.
 
 このドキュメントでは HomeTube API サーバーが公開している HTTP エンドポイントを説明します。
 レスポンスは特別な記載がない限り JSON を返します。多くのエンドポイントでは検索結果から取得できる `key` パラメータが必要です。
+
+検索結果の `values` と詳細に `key` と `readOnly` を返します。取得したキーをそのまま 1 回だけ指定します。登録済みの `v1.<UUID>` は改名・移動後も変わりません。`legacy.<UUID>` は再走査・再起動で失効し得る一時キーです。旧パス由来のリンクは廃止しました。[移行](MIGRATION.md)後にリンクを保存し直してください。不明・失効・重複したキーは 404、読み取り専用の動画に対する変更は 403 を返します。初回走査中も設定と状態は取得できます。動画の要求は走査の完了を待ちます。
+
+変換 API・変換ジョブ・応答の `mp4` は廃止しました。動画と画像は `Cache-Control: no-store` で配信します。
 
 ## エンドポイント
 
@@ -151,23 +147,14 @@ Response body: array of `Folder` objects.
 動画ファイルとともに `.home-tube` フォルダ内のメタデータも移動されます。
 レスポンスとして移動後の `VideoValues` が返されます。
 
-改名・移動は成功時に新しいキーを返します。移動先の動画や関連ディレクトリとの衝突、MP4 の予約中、動画の処理中は 409 を返します。別の移動先を選ぶか、処理の完了を待ってください。
+改名・移動は成功時に同じキーと更新後のパス・名前を返します。移動先の衝突、走査中、動画の処理中は 409、読み取り専用または状態を確認できない移動先は 403 を返します。別の移動先を選ぶか、処理の完了を待ってください。
 両方の操作に、同一ファイルシステム内でハードリンクを作れる環境が必要です。500 が返ったらサーバーログを確認してください。切り戻しにも失敗した場合は、両方の動画と各 `.home-tube` ディレクトリを保全してから内容を確認します。
 
-### POST `/convert`
-変換ジョブを登録します。`key` と `type=mp4` が必要です。
-`{ status: 'queued' | 'processing' | 'available' }` を返し、現在の変換状態を示します。予約済みの動画への再要求は現在の状態を返します。完了は `/details` で確認できます。変換に失敗しても元動画を再生できます。サーバーログで原因を確認し、解消後に再度変換を依頼できます。
-
-### DELETE `/convert`
-変換済みファイルを削除します。`key` と `type=mp4` が必要です。
-`{ status: 'unavailable' | 'queued' | 'processing' | 'available' }` を返します。
-
 ### GET `/video`
-動画ファイルをダウンロードします。MP4 に変換済みの場合はそちらが提供されます。
-`key` パラメータが必要です。レスポンスボディは静的ファイルストリームです。
+`key` の動画原本を配信します。バイト単位の Range 要求に対応します。
 
 ### GET `/thumbnails`
-サムネイル画像を返します。`key` と `minute` パラメータが必要で、`minute` はサムネイルの開始分を表します。レスポンスはキャッシュヘッダ付きの JPEG 画像です。
+サムネイル画像を返します。`key` と `minute` パラメータが必要で、`minute` はサムネイルの開始分を表します。レスポンスはJPEG 画像です。画像がない場合は 404 を返します。
 
 ### GET `/snapshot`
 スナップショット画像を取得します。`key` パラメータが必要です。スナップショットが存在しない場合は `no-snapshot.png` が返されます。
@@ -184,6 +171,6 @@ Response body: array of `Folder` objects.
 レスポンスボディ: `ServerStatus`
 
 ### GET `/folders`
-有効なストレージフォルダを再帰的に一覧します。`.home-tube` ディレクトリは除外されます。
+全動画が移行済みで書き込み可能な空でないルートの移動先候補を返します。`.home-tube` ディレクトリは除外されます。
 
 レスポンスボディ: `Folder` の配列

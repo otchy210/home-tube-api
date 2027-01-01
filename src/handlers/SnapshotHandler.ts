@@ -1,7 +1,7 @@
 import { join } from 'path';
 import { AnyRequestHandler, AsyncRequestMethod, RequestMethod, StaticFileResponse } from '../types';
 import { validateAndGetVideo } from '../utils/ServerRequestUtils';
-import { BAD_REQUEST, CONFLICT, INTERNAL_SERVER_ERROR, isErrorResponse } from '../utils/ServerResponseUtils';
+import { BAD_REQUEST, FORBIDDEN, CONFLICT, INTERNAL_SERVER_ERROR, isErrorResponse } from '../utils/ServerResponseUtils';
 import { useSnapshotManager } from '../videos/SnapshotManager';
 
 const NO_SNAPSHOT_FILE = join(__dirname, '..', '..', 'images', 'no-snapshot.png');
@@ -15,12 +15,12 @@ export const snapshotHandler: AnyRequestHandler & { get: RequestMethod; post: As
         }
         const snapshotManager = useSnapshotManager();
         const path = video.path as string;
-        const snapshotPath = snapshotManager.get(path);
+        const snapshotPath = snapshotManager.get(path, !video.readOnly);
         if (!snapshotPath) {
             const response: StaticFileResponse = {
                 path: NO_SNAPSHOT_FILE,
             };
-            return { body: response, maxAge: 60 };
+            return { body: response };
         }
         const response: StaticFileResponse = {
             path: snapshotPath,
@@ -35,6 +35,7 @@ export const snapshotHandler: AnyRequestHandler & { get: RequestMethod; post: As
         if (isErrorResponse(video)) {
             return { body: video };
         }
+        if (video.readOnly) return { body: FORBIDDEN };
         const snapshotManager = useSnapshotManager();
         const path = video.path as string;
         const dataURL = (body as { dataURL: string }).dataURL;

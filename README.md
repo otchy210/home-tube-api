@@ -16,7 +16,9 @@ Key constants such as the default port (`DEFAULT_API_PORT`) and directory names 
 
 ### Video processing
 
-Modules under `src/videos/` manage metadata, thumbnails, snapshots, and video conversions using FFmpeg. For example, `MetaManager` reads/writes `meta.json` files, then enqueues tasks for thumbnails, snapshots, and MP4 conversion as needed. `FFmpegWorker` provides a simple queue mechanism to process video tasks asynchronously. Managers for thumbnails, snapshots, and MP4 files derive from this base worker. `StorageMonitor` scans directories for video files to keep the `VideoCollection` in sync.
+Install both `ffmpeg` and `ffprobe`. HomeTube reads the file-level `home_tube_video_id` and matches it to the sibling `.home-tube/<UUID>/` directory. It indexes all enabled roots together at startup and scans every ten minutes. Missing, duplicate or conflicting identities are never repaired automatically. The in-memory index can be rebuilt from the directory tree. Preserve hidden directories when moving a library.
+
+Libraries in the old format and unregistered videos are read-only. HomeTube serves the original video and uses FFmpeg to create previews and snapshots only for writable, registered videos. It does not transcode videos. Use a compatible web app and read the [offline migration and recovery guide](MIGRATION.md) before running `home-tube-migrate`. The default is a read-only preview.
 
 ### Configuration and utilities
 
@@ -66,7 +68,9 @@ $ git config --local core.hooksPath .githooks
 
 ### 動画処理
 
-`src/videos/` 以下のモジュールでは、FFmpeg を使ったメタデータ管理、サムネイル生成、スナップショット、動画変換を扱います。たとえば `MetaManager` は `meta.json` を読み書きした後、サムネイル、スナップショット、MP4 変換のタスクをキューに追加します。`FFmpegWorker` はこれらの処理を非同期に実行する簡易キューを提供し、各マネージャはこのベースクラスを継承します。`StorageMonitor` はディレクトリを監視して `VideoCollection` と同期を保ちます。
+`ffmpeg` と `ffprobe` をインストールしてください。HomeTube は動画全体の `home_tube_video_id` と同じ親にある `.home-tube/<UUID>/` を対応付けます。起動時と 10 分ごとに有効なルートをまとめて走査し、メモリ上に索引を作ります。重複・欠落・競合は自動修復しません。ライブラリのコピー時には隠しフォルダを含めてください。
+
+旧形式と未登録の動画は読み取り専用です。再生には原本を使います。FFmpeg でプレビューや代表画像を作成するのは書き込み可能な登録済み動画だけです。動画変換機能は廃止しました。永続 ID 対応版の Web を使用し、編集を有効にする場合は [移行と復旧の手順](MIGRATION.md)を確認してから、HomeTube を停止して別コマンド `home-tube-migrate` を実行します。既定では変更予定の確認だけを行います。
 
 ### 設定とユーティリティ
 

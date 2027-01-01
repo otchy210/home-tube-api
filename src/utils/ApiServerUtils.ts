@@ -1,3 +1,4 @@
+import { fstatSync, lstatSync, ReadStream } from 'fs';
 import { ServerResponse } from 'http';
 import { basename, dirname } from 'path';
 import send from 'send';
@@ -5,6 +6,8 @@ import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import { DEFAULT_API_PORT } from '../const';
 import { AnyRequestHandler, ApiServerConfig, Json, RequestContext, RequestHandlerResponse, RequestParams } from '../types';
+import { useStorageManager } from '../videos/StorageManager';
+import { isCurrent, locations } from '../videos/VideoLocation';
 import { getDefaultAppConfigPath } from './AppConfigUtils';
 import logger from './logger';
 import {
@@ -49,9 +52,14 @@ export const parseUrl = (url: string): { urlPath: string; params?: RequestParams
         .reduce<RequestParams>((map, pair) => {
             const separator = pair.indexOf('=');
             if (separator < 1) throw new URIError('Expected a query parameter with a value');
-            const key = pair.slice(0, separator);
+            const key = decodeURIComponent(pair.slice(0, separator));
             const value = pair.slice(separator + 1);
             const decodedValue = decodeURIComponent(value.replace(/\+/g, ' '));
+            if (key === 'key') {
+                if (Object.hasOwn(map, key)) throw new URIError('Duplicate video key');
+                map[key] = decodedValue;
+                return map;
+            }
             if (map[key] !== undefined) {
                 console.warn(`Duplicate param name is not allowed: "${key}" has "${map[key]}" already / skipped "${decodedValue}"`);
                 return map;
@@ -71,6 +79,9 @@ export const handleRequestEnd = async (context: RequestContext, response: Server
     let handlerResponse: RequestHandlerResponse | undefined;
     const origin = context.request?.headers?.origin;
     try {
+        // An initial scan must cover every root before a key can be resolved.
+        // Configuration and progress remain available while the scan is running.
+        if (handler.path !== '/serverStatus' && handler.path !== '/appConfig') await useStorageManager().ready();
         switch (context.request.method) {
             case 'GET':
                 if (handler?.get === undefined) {
@@ -102,6 +113,12 @@ export const handleRequestEnd = async (context: RequestContext, response: Server
                 writeErrorResponse(response, body, origin);
             } else if (isStaticFileResponse(body)) {
                 // Only the file name is a URL component. The server-selected directory may be inside .home-tube.
+                const expected = lstatSync(body.path, { bigint: true, throwIfNoEntry: false });
+                const video = locations.get(body.path);
+                if (!expected?.isFile() || (video && (video.key !== context.params?.key || !isCurrent(video)))) {
+                    writeNotFound(response, origin);
+                    return;
+                }
                 const options: send.SendOptions = { root: dirname(body.path) };
                 if (maxAge && maxAge > 0) {
                     options.cacheControl = true;
@@ -109,8 +126,31 @@ export const handleRequestEnd = async (context: RequestContext, response: Server
                     options.immutable = true;
                 }
                 send(context.request, encodeURIComponent(basename(body.path)), options)
+                    .on('stream', (stream: ReadStream) => {
+                        // send opens asynchronously. Check the opened file before
+                        // allowing a reused path to supply bytes to this request.
+                        stream.once('open', (fd) => {
+                            try {
+                                const actual = fstatSync(fd, { bigint: true });
+                                if (
+                                    actual.dev === expected.dev &&
+                                    actual.ino === expected.ino &&
+                                    actual.ctimeNs === expected.ctimeNs &&
+                                    (!video || (locations.get(video.path)?.key === video.key && isCurrent(video)))
+                                )
+                                    return;
+                            } catch (error) {
+                                logger.warn('Could not verify media file', error);
+                            }
+                            stream.destroy();
+                            response.removeHeader('Content-Range');
+                            response.removeHeader('Content-Length');
+                            writeNotFound(response, origin);
+                        });
+                    })
                     .on('headers', (res) => {
                         res.setHeader('Access-Control-Allow-Origin', '*');
+                        if (!maxAge) res.setHeader('Cache-Control', 'no-store');
                     })
                     .pipe(response);
             } else {

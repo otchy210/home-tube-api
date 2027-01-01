@@ -1,6 +1,6 @@
 import { RequestHandler, RequestMethod, VideoProperties } from '../types';
 import { validateAndGetVideo } from '../utils/ServerRequestUtils';
-import { BAD_REQUEST, isErrorResponse } from '../utils/ServerResponseUtils';
+import { BAD_REQUEST, FORBIDDEN, isErrorResponse } from '../utils/ServerResponseUtils';
 import { usePropertiesManager } from '../videos/PropertiesManager';
 
 // Validate before writing. Invalid values can also prevent indexing on the next startup.
@@ -20,6 +20,7 @@ export const propertiesHandler: RequestHandler & { post: RequestMethod } = {
         if (isErrorResponse(video)) {
             return { body: video };
         }
+        if (video.readOnly) return { body: FORBIDDEN };
         if (!isEdit(body)) {
             return { body: BAD_REQUEST };
         }

@@ -1,17 +1,17 @@
 import { createServer, IncomingMessage, Server as HttpServer, ServerResponse } from 'http';
 import { DEFAULT_API_PORT } from './const';
 import { defaultRequestHandlers } from './handlers/defaultRequestHandlers';
-import { AnyRequestHandler, AppConfig, RequestContext, Storage, ApiServerConfig, VideoMeta } from './types';
+import { AnyRequestHandler, AppConfig, RequestContext, ApiServerConfig } from './types';
 import { handleRequest, parseArgv } from './utils/ApiServerUtils';
 import { getDefaultAppConfigPath, loadAppConfig, saveAppConfig } from './utils/AppConfigUtils';
 import { getLocalIpv4Addresses } from './utils/NetworkUtils';
 import { initializeWorkers, reinstantiateWorkers, stopWorkers } from './videos/FFmpegWorkersManager';
-import { useMetaManager } from './videos/MetaManager';
 import { useStorageManager } from './videos/StorageManager';
-import { useVideoCollection } from './videos/VideoCollection';
 
 export default class ApiServer {
+    public static readonly videoKeyVersion = 1;
     private port: number;
+    private host?: string;
     private appConfigPath: string;
     private appConfig: AppConfig;
     private httpServer: HttpServer;
@@ -20,11 +20,12 @@ export default class ApiServer {
     public constructor(apiServerConfig?: ApiServerConfig, requestHandlers: AnyRequestHandler[] = defaultRequestHandlers) {
         const config = apiServerConfig ?? parseArgv();
 
+        this.host = config.host;
         this.port = config.port ?? DEFAULT_API_PORT;
         this.appConfigPath = config.appConfig ?? getDefaultAppConfigPath();
         this.appConfig = loadAppConfig(this.appConfigPath);
         initializeWorkers(this.appConfig.ffmpeg);
-        this.updateStorages([], this.appConfig.storages);
+        useStorageManager().configure(this.appConfig);
 
         requestHandlers.forEach((requestHandler) => {
             const { path } = requestHandler;
@@ -65,13 +66,12 @@ export default class ApiServer {
     }
 
     public saveAppConfig(updatedAppConfig: AppConfig): AppConfig {
-        const currentStorages = this.appConfig.storages;
-        this.updateStorages(currentStorages, updatedAppConfig.storages);
+        saveAppConfig(this.appConfigPath, updatedAppConfig);
         if (this.appConfig.ffmpeg !== updatedAppConfig.ffmpeg) {
             reinstantiateWorkers(updatedAppConfig.ffmpeg);
         }
         this.appConfig = updatedAppConfig;
-        saveAppConfig(this.appConfigPath, updatedAppConfig);
+        useStorageManager().configure(updatedAppConfig);
         return updatedAppConfig;
     }
 
@@ -85,55 +85,15 @@ export default class ApiServer {
                 reject(error);
             };
             this.httpServer.once('error', handleError);
-            this.httpServer.listen(this.port, () => {
+            this.httpServer.listen({ port: this.port, host: this.host }, () => {
                 this.httpServer.off('error', handleError);
                 resolve(this);
             });
         });
     }
 
-    private createStorageListener(): (added: Set<string>, removed: Set<string>) => Promise<void> {
-        const metaManager = useMetaManager();
-        const videoCollection = useVideoCollection();
-        return (added, removed) => {
-            const promises: Promise<VideoMeta>[] = [];
-            removed.forEach((path) => {
-                videoCollection.remove(path);
-            });
-            added.forEach((path) => {
-                videoCollection.add(path);
-                // try updating meta
-                promises.push(metaManager.get(path));
-            });
-            return Promise.all(promises) as unknown as Promise<void>;
-        };
-    }
-
-    private updateStorages(current: Storage[], updated: Storage[]) {
-        const storageManager = useStorageManager();
-
-        const currentMap = current.reduce((map, curr) => {
-            map.set(curr.path, curr);
-            return map;
-        }, new Map<string, Storage>());
-        const updatedMap = updated.reduce((map, curr) => {
-            map.set(curr.path, curr);
-            return map;
-        }, new Map<string, Storage>());
-
-        // check removed or disabled
-        currentMap.forEach((currentStorage, path) => {
-            if (currentStorage.enabled && !updatedMap.get(path)?.enabled) {
-                storageManager.remove(path);
-            }
-        });
-
-        // check added or enabled
-        updatedMap.forEach((updatedStorage, path) => {
-            if (updatedStorage.enabled && !currentMap.get(path)?.enabled) {
-                storageManager.add(path, this.createStorageListener());
-            }
-        });
+    public rescan(): Promise<void> {
+        return useStorageManager().rescan();
     }
 
     public close(): ApiServer {

@@ -9,27 +9,23 @@ describe('FFmpegWorkers', () => {
     describe('MetaManager', () => {
         const metaManager = useMetaManager();
         describe('get', () => {
-            it('returns only name if there is no meta.json', (done) => {
-                metaManager.get('test/storage1/test-movie.wmv', false).then((meta) => {
-                    expect(meta).toStrictEqual({ name: 'test-movie.wmv' });
-                    done();
-                });
+            it('returns only name if there is no meta.json', () => {
+                const meta = metaManager.get('test/storage1/test-movie.wmv');
+                expect(meta).toStrictEqual({ name: 'test-movie.wmv' });
             });
-            it('reads meta.json properly if exists', (done) => {
+            it('reads meta.json properly if exists', () => {
                 const path = 'test/storage1/test-movie.mp4';
-                metaManager.get(path, false).then((meta) => {
-                    expect(meta).toStrictEqual({
-                        acodec: 'aac',
-                        duration: '0:03',
-                        fileSize: 1504413,
-                        height: 1080,
-                        length: 3.08,
-                        mtime: 1640602283040,
-                        name: 'test-movie.mp4',
-                        vcodec: 'h264',
-                        width: 1920,
-                    });
-                    done();
+                const meta = metaManager.get(path);
+                expect(meta).toStrictEqual({
+                    acodec: 'aac',
+                    duration: '0:03',
+                    fileSize: 1504413,
+                    height: 1080,
+                    length: 3.08,
+                    mtime: 1640602283040,
+                    name: 'test-movie.mp4',
+                    vcodec: 'h264',
+                    width: 1920,
                 });
             });
         });

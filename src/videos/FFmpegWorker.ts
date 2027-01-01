@@ -1,15 +1,14 @@
+import { basename } from 'path';
 import { FFmpegWoekerStatus } from '../types';
-import { mkdir } from '../utils/fsPromises';
 import logger from '../utils/logger';
-import { parsePath } from '../utils/PathUtils';
 import FFmpeg from './FFmpeg';
+import { assertWritable, currentMetaDir, locations } from './VideoLocation';
 
 const MONITOR_INTERVAL = 10 * 1000;
 
 export type FFmpegRequest = {
     path: string;
     options?: Record<string, string>;
-    assertSource?: () => void;
 };
 
 export type ConsumeParams = FFmpegRequest & {
@@ -19,7 +18,7 @@ export type ConsumeParams = FFmpegRequest & {
 
 export default abstract class FFmpegWorker {
     protected ffmpeg: FFmpeg;
-    private queue: FFmpegRequest[] = [];
+    private queue: (FFmpegRequest & { stamp: string; key: string })[] = [];
     private waiting = new Set<string>();
     private tid: NodeJS.Timeout | undefined;
     private current: string | undefined;
@@ -47,15 +46,16 @@ export default abstract class FFmpegWorker {
         return this.waiting.has(path);
     }
 
-    public enqueue(request: FFmpegRequest): string {
+    public enqueue(request: FFmpegRequest): void {
+        const video = locations.get(request.path);
+        if (!video || video.readOnly) return;
         if (this.current === request.path) {
-            return 'processing';
+            return;
         }
         if (!this.isQueued(request.path)) {
-            this.queue.push(request);
+            this.queue.push({ ...request, key: video.key, stamp: video.stamp });
             this.waiting.add(request.path);
         }
-        return 'queued';
     }
 
     public discardPending(path: string): void {
@@ -64,8 +64,9 @@ export default abstract class FFmpegWorker {
         }
     }
 
-    public getQueue(): FFmpegRequest[] {
-        return this.queue.slice();
+    public clearPending(): void {
+        this.queue = [];
+        this.waiting.clear();
     }
 
     protected async check(): Promise<void> {
@@ -83,28 +84,17 @@ export default abstract class FFmpegWorker {
         this.waiting.delete(path);
         this.current = path;
         try {
-            const { name, metaDir } = parsePath(path);
-            request.assertSource?.();
-            await mkdir(metaDir, { recursive: true });
-            if (this.stopped) return;
-            request.assertSource?.();
-            await this.consume({ ...request, name, metaDir });
+            const video = locations.get(path);
+            if (!video || video.key !== request.key || video.stamp !== request.stamp) return;
+            assertWritable(path);
+            await this.consume({ ...request, name: basename(path), metaDir: currentMetaDir(path) });
         } catch (error) {
-            if (this.stopped) return;
-            logger.error('Video processing failed', path, error);
-            try {
-                request.assertSource?.();
-                this.onFailure?.(path, error);
-            } catch (updateError) {
-                logger.error('Could not save the failed job status', path, updateError);
-            }
+            if (!this.stopped) logger.error('Video processing failed', path, error);
         } finally {
             this.current = undefined;
             void this.check();
         }
     }
-
-    protected onFailure?(path: string, error: unknown): void;
 
     abstract consume(request: ConsumeParams): Promise<void>;
 

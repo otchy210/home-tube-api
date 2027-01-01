@@ -55,7 +55,6 @@ describe('ThumbnailsHandler', () => {
                 } as RequestParams,
             } as RequestContext;
             expect(thumbnailsHandler.get(mockedContext)).toStrictEqual({
-                maxAge: 86400,
                 body: {
                     path: '/dummy/thumbnails_001.jpg',
                 },

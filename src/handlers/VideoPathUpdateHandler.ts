@@ -1,7 +1,7 @@
 import { AnyRequestHandler, RequestContext, RequestHandlerResponse, RequestParams } from '../types';
 import logger from '../utils/logger';
 import { validateAndGetVideo } from '../utils/ServerRequestUtils';
-import { BAD_REQUEST, CONFLICT, INTERNAL_SERVER_ERROR, isErrorResponse } from '../utils/ServerResponseUtils';
+import { BAD_REQUEST, FORBIDDEN, CONFLICT, INTERNAL_SERVER_ERROR, isErrorResponse } from '../utils/ServerResponseUtils';
 import { useStorageManager } from '../videos/StorageManager';
 import { useVideoCollection } from '../videos/VideoCollection';
 
@@ -17,6 +17,7 @@ export const handleVideoPathUpdate = async ({ params }: RequestContext, options:
     if (isErrorResponse(video)) {
         return { body: video };
     }
+    if (video.readOnly) return { body: FORBIDDEN };
     if (!params) {
         return { body: BAD_REQUEST };
     }
@@ -33,6 +34,7 @@ export const handleVideoPathUpdate = async ({ params }: RequestContext, options:
         await storageManager[options.operation](srcPath, destPath);
     } catch (error) {
         const storageError = error as Error & { code?: string };
+        if (storageError.code === 'EROFS') return { body: FORBIDDEN };
         if (storageError.code === 'EEXIST' || storageError.code === 'EBUSY') {
             logger.warn(`skip ${options.operation}: ${storageError.message}`);
             return { body: CONFLICT };
@@ -41,7 +43,7 @@ export const handleVideoPathUpdate = async ({ params }: RequestContext, options:
     }
 
     const results = Array.from(videoCollection.find({ path: destPath }));
-    if (results.length === 0) {
+    if (results.length !== 1 || results[0].values.key !== video.key) {
         return { body: INTERNAL_SERVER_ERROR };
     }
     return { body: results[0].values };

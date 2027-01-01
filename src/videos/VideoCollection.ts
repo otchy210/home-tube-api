@@ -1,9 +1,10 @@
+import { randomUUID } from 'crypto';
 import { basename } from 'path';
 import { Collection } from '@otchy/sim-doc-db';
 import { Query, Document, Field } from '@otchy/sim-doc-db/dist/types';
 import { LENGTH_TAGS, SIZE_TAGS } from '../const';
 import { AllTags, VideoMeta, VideoProperties } from '../types';
-import { sha256 } from '../utils/StringUtils';
+import { isCurrent, locations } from './VideoLocation';
 
 const PATH_DELIM = /[/\\]+/;
 
@@ -27,6 +28,7 @@ export const getNames = (path: string): string[] => {
 
 const fields: Field[] = [
     { name: 'key', type: 'tag', indexed: true },
+    { name: 'readOnly', type: 'boolean', indexed: false },
     { name: 'path', type: 'tag', indexed: true },
     { name: 'name', type: 'string', indexed: false },
     { name: 'names', type: 'string[]', indexed: true },
@@ -44,8 +46,10 @@ class VideoCollection {
     private collection = new Collection(fields);
 
     public get(key: string): Document {
-        const doc = this.collection.find({ key }).values().next().value;
-        if (doc === undefined) {
+        const results = this.collection.find({ key });
+        const doc = results.values().next().value;
+        const video = doc && locations.get(doc.values.path as string);
+        if (!doc || results.size !== 1 || !video || video.key !== key || !isCurrent(video)) {
             throw new Error(`Document not found: key = ${key}`);
         }
         return doc;
@@ -53,13 +57,13 @@ class VideoCollection {
     public getAll(): Set<Document> {
         return this.collection.getAll();
     }
-    public add(path: string): void {
+    public add(path: string, key = 'legacy.' + randomUUID(), readOnly = true): void {
         const normalizedPath = path.normalize();
-        const key = sha256(normalizedPath);
+
         const name = basename(normalizedPath);
         const names = getNames(normalizedPath);
         this.collection.add({
-            values: { key, path, name, names },
+            values: { key, path, name, names, readOnly },
         });
     }
     public updateMeta(query: Query, meta: VideoMeta): Document | undefined {
@@ -131,6 +135,9 @@ class VideoCollection {
     }
     public find(query: Query): Set<Document> {
         return this.collection.find(query);
+    }
+    public clear(): void {
+        this.collection = new Collection(fields);
     }
     public size(): number {
         return this.collection.size;

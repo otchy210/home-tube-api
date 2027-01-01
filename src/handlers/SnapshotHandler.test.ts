@@ -25,7 +25,7 @@ describe('SnapshotHandler', () => {
             } as RequestContext;
             const response = snapshotHandler.get(mockedContext) as RequestHandlerResponse;
             const result = response.body as StaticFileResponse;
-            expect(response.maxAge).toBe(60);
+            expect(response.maxAge).toBeUndefined();
             expect(result.path.endsWith('/images/no-snapshot.png')).toBe(true);
         });
         it('returns thumbnails path when thumbnails file found', () => {

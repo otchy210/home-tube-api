@@ -3,9 +3,14 @@
     "version": "0.15.6",
     "description": "API Server for HomeTube",
     "main": "dist/index.js",
+    "bin": {
+        "home-tube-migrate": "bin/home-tube-migrate"
+    },
     "files": [
         "dist",
-        "images/no-snapshot.png"
+        "images/no-snapshot.png",
+        "bin/home-tube-migrate",
+        "MIGRATION.md"
     ],
     "engines": {
         "node": ">=26"

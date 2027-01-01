@@ -2,6 +2,7 @@ import { IncomingMessage } from 'http';
 import ApiServer from './ApiServer';
 
 export type ApiServerConfig = {
+    host?: string;
     port?: number;
     appConfig?: string;
 };
@@ -77,6 +78,7 @@ export type Json = JsonPrimitive | JsonArray | JsonObject;
 
 export type VideoValues = {
     key: string;
+    readOnly: boolean;
     path: string;
     name: string;
     names: string[];
@@ -108,20 +110,19 @@ export type VideoMeta = {
 
 export type Stars = 1 | 2 | 3 | 4 | 5;
 
-export type VideoConverterStatus = 'unavailable' | 'queued' | 'processing' | 'available';
+export type AnalyzedVideo = Required<Omit<VideoMeta, 'acodec'>> & Pick<VideoMeta, 'acodec'>;
 
 export type VideoProperties = {
     stars?: Stars | null;
     tags?: string[] | null;
-    mp4?: VideoConverterStatus;
 };
 
 export type VideoDetails = VideoValues & VideoMeta & VideoProperties;
 
 export type AllTags = Record<string, number>;
 
-export const isRequiredVideoMeta = (meta: VideoMeta): meta is Required<VideoMeta> => {
-    if (meta.name && meta.duration && meta.length && meta.vcodec && meta.width && meta.height && meta.acodec && meta.fileSize && meta.mtime) {
+export const isRequiredVideoMeta = (meta: VideoMeta): meta is AnalyzedVideo => {
+    if (meta.name && meta.duration && meta.length && meta.vcodec && meta.width && meta.height && meta.fileSize && meta.mtime) {
         return true;
     }
     return false;
@@ -147,7 +148,6 @@ export type ServerStatus = {
     meta: FFmpegWoekerStatus;
     thumbnails: FFmpegWoekerStatus;
     snapshot: FFmpegWoekerStatus;
-    mp4: FFmpegWoekerStatus;
 };
 
 export type LengthTag = {

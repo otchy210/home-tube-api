@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import StorageMonitor, { getExtension, readDir } from './StorageMonitor';
+import * as identity from './VideoIdentity';
 
 describe('getExtension', () => {
     it('works', () => {
@@ -44,74 +45,39 @@ describe('StorageMonitor', () => {
         rmSync(root, { recursive: true, force: true });
     });
 
-    it('retrieves initial data', (done) => {
-        const listener = jest.fn();
-        const worker = new StorageMonitor(root, 1, listener);
-        worker.start().then((result) => {
-            expect(result.size).toBe(2);
-            worker.stop();
-            done();
-        });
-    });
-
-    it('monitors file creation and deletion', (done) => {
-        const listener = jest.fn();
-        const worker = new StorageMonitor(root, 0.1, listener);
-        worker.start().then(() => {
-            expect(listener).toHaveBeenCalledTimes(1);
-            listener.mockReset();
-        });
-        setTimeout(() => {
-            writeFileSync(added, '');
-        }, 100);
-        setTimeout(() => {
-            expect(listener).toHaveBeenCalledTimes(1);
-            expect(listener).toHaveBeenCalledWith(new Set([added]), new Set());
-            listener.mockReset();
-        }, 300);
-        setTimeout(() => {
-            rmSync(original);
+    it('publishes one snapshot for additions, removals and same-path replacements', async () => {
+        const inspect = jest.spyOn(identity, 'readVideoInfoAsync').mockResolvedValue({});
+        const publish = jest.fn();
+        const monitor = new StorageMonitor([root], undefined, publish);
+        try {
+            await monitor.scan();
+            expect(publish.mock.calls[0][0].videos).toHaveLength(2);
+            writeFileSync(added, 'file');
+            writeFileSync(original, 'updated');
+            await monitor.scan();
+            expect(publish.mock.calls[1][0].videos).toHaveLength(3);
+            expect(inspect).toHaveBeenCalledTimes(5);
             rmSync(added);
-        }, 400);
-        setTimeout(() => {
-            expect(listener).toHaveBeenCalledTimes(1);
-            expect(listener).toHaveBeenCalledWith(new Set(), new Set([original, added]));
-            listener.mockReset();
-        }, 700);
-        setTimeout(() => {
-            worker.stop();
-            done();
-        }, 800);
+            rmSync(original);
+            await monitor.scan();
+            expect(monitor.getStatus()[root]).toEqual({ size: 1, status: 'waiting' });
+            expect(publish.mock.calls[2][0].videos).toHaveLength(1);
+        } finally {
+            monitor.stop();
+            inspect.mockRestore();
+        }
     });
-});
-
-it('keeps a newer move when directory reads return older snapshots of both storages', async () => {
-    const listener = jest.fn().mockResolvedValue(undefined);
-    const source = new StorageMonitor('test/storage1', 60, listener);
-    const destination = new StorageMonitor('test/storage2', 60, listener);
-    const before = 'test/storage1/test-movie.mp4';
-    const after = 'test/storage2/moved.mp4';
-    try {
-        const scan = Promise.all([source.start(), destination.start()]);
-        await source.rename(before, after, destination);
-        const [oldPaths, newPaths] = await scan;
-        expect(oldPaths.has(before)).toBe(false);
-        expect(newPaths.has(after)).toBe(true);
-        expect(listener.mock.calls.filter(([added]) => added.has(after))).toHaveLength(1);
-        expect(listener.mock.calls.some(([added]) => added.has(before))).toBe(false);
-    } finally {
-        source.stop();
-        destination.stop();
-    }
-});
-
-it('does not restore files or start a timer when a stopped scan finishes late', async () => {
-    const listener = jest.fn().mockResolvedValue(undefined);
-    const worker = new StorageMonitor('test/storage1', 60, listener);
-    const scan = worker.start();
-    worker.stop();
-    await scan;
-    expect(worker.getStatus()).toEqual({ status: 'stopped', size: 0 });
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(listener).toHaveBeenCalledWith(new Set(), new Set());
+    it('does not publish a stopped or superseded scan', async () => {
+        const inspect = jest.spyOn(identity, 'readVideoInfoAsync').mockResolvedValue({});
+        const publish = jest.fn();
+        const monitor = new StorageMonitor([root], undefined, publish);
+        await Promise.all([monitor.scan(), monitor.scan()]);
+        expect(publish).toHaveBeenCalledTimes(1);
+        const scan = monitor.scan();
+        monitor.stop();
+        await scan;
+        expect(publish).toHaveBeenCalledTimes(1);
+        expect(monitor.getStatus()).toEqual({});
+        inspect.mockRestore();
+    });
 });

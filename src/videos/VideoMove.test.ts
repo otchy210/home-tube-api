@@ -8,6 +8,8 @@ import { useMetaManager } from './MetaManager';
 import { usePropertiesManager } from './PropertiesManager';
 import { useStorageManager } from './StorageManager';
 import { useVideoCollection } from './VideoCollection';
+import { locations, locate, metadataPath, sourceStamp } from './VideoLocation';
+const id = '2b7e122d-5106-4e33-9693-5c4345e82243';
 
 const storage = useStorageManager();
 const fixture = 'test/storage1/test-movie.mp4';
@@ -24,11 +26,13 @@ afterAll(() => stopWorkers());
 beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'move-'));
     from = join(root, 'original.mp4');
-    to = join(root, 'renamed.mp4');
-    oldMeta = parsePath(from).metaDir;
-    newMeta = parsePath(to).metaDir;
+    mkdirSync(join(root, 'another'));
+    to = join(root, 'another', 'renamed.mp4');
+    oldMeta = metadataPath(from, id);
+    newMeta = metadataPath(to, id);
     cpSync(fixture, from);
     cpSync(parsePath(fixture).metaDir, oldMeta, { recursive: true });
+    locations.set(from, locate(root, from, sourceStamp(from), id));
     useMetaManager().rename(from);
     usePropertiesManager().update(from, properties);
     writeFileSync(join(oldMeta, 'snapshot.jpg'), 'chosen');
@@ -37,20 +41,22 @@ beforeEach(() => {
 
 afterEach(() => {
     jest.restoreAllMocks();
+    locations.clear();
     rmSync(root, { recursive: true, force: true });
 });
 
 function expectProtected(path: string) {
-    const { metaDir, name } = parsePath(path);
+    const { name } = parsePath(path);
+    const metaDir = metadataPath(path, id);
     expect(readFileSync(path).equals(readFileSync(fixture))).toBe(true);
-    expect(usePropertiesManager().get(path)).toEqual(properties);
+    expect(JSON.parse(readFileSync(join(metaDir, 'properties.json'), 'utf8'))).toEqual(properties);
     expect(readFileSync(join(metaDir, 'snapshot.jpg'), 'utf8')).toBe('chosen');
     expect(readFileSync(join(metaDir, '.note'), 'utf8')).toBe('keep');
-    expect(useMetaManager().getRequiredMeta(path)?.name).toBe(name);
+    expect(JSON.parse(readFileSync(join(metaDir, 'meta.json'), 'utf8')).name).toBe(name);
 }
 
 it('keeps the entire metadata directory including user files on success', () => {
-    storage.renameFileAndMetaDir(from, to);
+    storage.renameFileAndMetaDir(from, to, id);
     expectProtected(to);
     expect(existsSync(from)).toBe(false);
     expect(existsSync(oldMeta)).toBe(false);
@@ -59,7 +65,7 @@ it('keeps the entire metadata directory including user files on success', () => 
 it('does not merge into an orphaned destination, even if no destination video exists', () => {
     mkdirSync(newMeta, { recursive: true });
     writeFileSync(join(newMeta, 'snapshot.jpg'), 'other');
-    expect(() => storage.renameFileAndMetaDir(from, to)).toThrow(expect.objectContaining({ code: 'EEXIST' }));
+    expect(() => storage.renameFileAndMetaDir(from, to, id)).toThrow(expect.objectContaining({ code: 'EEXIST' }));
     expectProtected(from);
     expect(existsSync(to)).toBe(false);
     expect(fs.readdirSync(newMeta)).toEqual(['snapshot.jpg']);
@@ -72,7 +78,7 @@ it('never overwrites a destination created during the move', () => {
         writeFileSync(dest, 'other video');
         link(src, dest);
     });
-    expect(() => storage.renameFileAndMetaDir(from, to)).toThrow(expect.objectContaining({ code: 'EEXIST' }));
+    expect(() => storage.renameFileAndMetaDir(from, to, id)).toThrow(expect.objectContaining({ code: 'EEXIST' }));
     expectProtected(from);
     expect(readFileSync(to, 'utf8')).toBe('other video');
     expect(existsSync(newMeta)).toBe(false);
@@ -82,7 +88,7 @@ it.each(['EXDEV', 'EACCES'])('leaves the source intact when creating the destina
     jest.spyOn(fs, 'linkSync').mockImplementationOnce(() => {
         throw Object.assign(new Error(code), { code });
     });
-    expect(() => storage.renameFileAndMetaDir(from, to)).toThrow(expect.objectContaining({ code }));
+    expect(() => storage.renameFileAndMetaDir(from, to, id)).toThrow(expect.objectContaining({ code }));
     expectProtected(from);
     expect(existsSync(to)).toBe(false);
     expect(existsSync(newMeta)).toBe(false);
@@ -95,7 +101,7 @@ it.each(['directory', 'write', 'unlink'])('rolls back a failure at %s', (stage) 
     if (stage === 'directory') jest.spyOn(fs, 'renameSync').mockImplementationOnce(fail);
     if (stage === 'write') jest.spyOn(fs, 'writeFileSync').mockImplementationOnce(fail);
     if (stage === 'unlink') jest.spyOn(fs, 'unlinkSync').mockImplementationOnce(fail);
-    expect(() => storage.renameFileAndMetaDir(from, to)).toThrow('injected failure');
+    expect(() => storage.renameFileAndMetaDir(from, to, id)).toThrow('injected failure');
     expectProtected(from);
     expect(existsSync(to)).toBe(false);
     expect(existsSync(newMeta)).toBe(false);
@@ -121,7 +127,7 @@ it('retains both links and the complete metadata if a second error prevents roll
     jest.spyOn(fs, 'unlinkSync').mockImplementationOnce(() => {
         throw new Error('unlink failed');
     });
-    expect(() => storage.renameFileAndMetaDir(from, to)).toThrow(AggregateError);
+    expect(() => storage.renameFileAndMetaDir(from, to, id)).toThrow(AggregateError);
     expectProtected(to);
     expect(fs.statSync(from).ino).toBe(fs.statSync(to).ino);
     expect(existsSync(oldMeta)).toBe(false);
@@ -130,6 +136,7 @@ it('retains both links and the complete metadata if a second error prevents roll
 it('does not replace a normalized destination that is still indexed', async () => {
     const collection = useVideoCollection();
     const indexed = join(root, 'café.mp4');
+    locations.set(indexed, locations.get(from)!);
     collection.add(indexed);
     try {
         await expect(storage.rename(from, indexed.normalize('NFD'))).rejects.toMatchObject({ code: 'EEXIST' });
