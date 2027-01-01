@@ -75,13 +75,11 @@ class VideoCollection {
         if (meta.duration) {
             doc.values.duration = meta.duration;
         }
-        if (meta.length) {
-            for (const lengthTag of LENGTH_TAGS) {
-                if (meta.length <= lengthTag.length) {
-                    doc.values.length = lengthTag.tag;
-                    break;
-                }
-            }
+        const length = meta.length;
+        if (length !== undefined) {
+            const category = length > 0 && LENGTH_TAGS.find((tag) => length <= tag.length);
+            if (category) doc.values.length = category.tag;
+            else delete doc.values.length;
         }
         if (meta.width && meta.height) {
             doc.values.width = meta.width;
@@ -123,12 +121,7 @@ class VideoCollection {
     }
     public getAllTags(): AllTags {
         const keys = this.collection.getKeys('tags') as Map<string, number>;
-        return Array.from(keys.entries())
-            .filter((entry) => entry[1] > 0)
-            .reduce((map, [key, count]) => {
-                map[key] = count;
-                return map;
-            }, {} as AllTags);
+        return Object.fromEntries([...keys].filter(([, count]) => count > 0));
     }
     public remove(path: string): void {
         this.collection.removeMatched({ path });

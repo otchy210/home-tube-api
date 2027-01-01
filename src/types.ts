@@ -44,6 +44,7 @@ export type StaticFileResponse = {
 };
 
 export type RequestHandlerResponse = {
+    status?: number;
     maxAge?: number;
     body: Json | ErrorResponse | StaticFileResponse;
 };
@@ -83,6 +84,7 @@ export type VideoValues = {
     name: string;
     names: string[];
     duration?: string;
+    lengthTag?: string;
     width?: number;
     height?: number;
     size?: string;
@@ -93,7 +95,10 @@ export type VideoValues = {
 
 export type VideoDocument = {
     id: number;
-    values: VideoValues;
+    values: VideoValues & {
+        /** @deprecated Use lengthTag for the search category. */
+        length?: string;
+    };
 };
 
 export type VideoMeta = {
@@ -117,12 +122,13 @@ export type VideoProperties = {
     tags?: string[] | null;
 };
 
-export type VideoDetails = VideoValues & VideoMeta & VideoProperties;
+export type VideoDetails = Omit<VideoValues, keyof VideoProperties> & VideoMeta & VideoProperties;
 
 export type AllTags = Record<string, number>;
 
 export const isRequiredVideoMeta = (meta: VideoMeta): meta is AnalyzedVideo => {
-    if (meta.name && meta.duration && meta.length && meta.vcodec && meta.width && meta.height && meta.fileSize && meta.mtime) {
+    if (meta.length === undefined || !Number.isFinite(meta.length) || meta.length <= 0) return false;
+    if (meta.name && meta.duration && meta.vcodec && meta.width && meta.height && meta.fileSize && meta.mtime) {
         return true;
     }
     return false;

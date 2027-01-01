@@ -83,9 +83,9 @@ it('updates both storage indexes and returns the stable key with all saved edits
     const renamed = join(source, name);
     const moved = join(destination, name);
     const first = await api().post('/rename').query({ key, name }).expect(200);
-    expect(first.body).toMatchObject({ key, name, ...edits });
+    expect(first.body).toMatchObject({ key, name, path: renamed, length: 'moment', lengthTag: 'moment', ...edits });
     const second = await api().post('/move').query({ key: first.body.key, dest: destination }).expect(200);
-    expect(second.body).toMatchObject({ key, name, ...edits });
+    expect(second.body).toMatchObject({ key, name, path: moved, length: 'moment', lengthTag: 'moment', ...edits });
     for (const previous of [path, renamed]) {
         expect(existsSync(previous)).toBe(false);
         await api()
@@ -94,13 +94,49 @@ it('updates both storage indexes and returns the stable key with all saved edits
             .expect(404);
     }
     const result = await api().get('/details').query({ key: second.body.key }).expect(200);
-    expect(result.body).toMatchObject({ path: moved, name, ...edits });
+    expect(result.body).toMatchObject({ path: moved, name, length: expect.any(Number), lengthTag: 'moment', ...edits });
+    await api().get('/search?names=source').expect(200, []);
+    const matches = (await api().get('/search?tags=trip').expect(200)).body;
+    expect(matches).toEqual([{ id: expect.any(Number), values: second.body }]);
+    await api().get('/allTags').expect(200, { trip: 1 });
     expect((await api().get('/snapshot').query({ key: second.body.key })).body).toEqual(Buffer.from('selected'));
     expect(readFileSync(moved).equals(original)).toBe(true);
     expect(useStorageManager().getStatus()).toEqual({
         [source]: { status: 'waiting', size: 0 },
         [destination]: { status: 'waiting', size: 2 },
     });
+});
+
+it('only publishes saved properties to search, details and tag counts, including after a rescan', async () => {
+    const update = { stars: 2, tags: ['edit', 'edit', '__proto__'] };
+    const save = (body: object) => api().post('/properties').query({ key }).send(body);
+    await save(update).expect(200, update);
+    const verify = async () => {
+        const result = await api()
+            .get('/search')
+            .query({ tags: JSON.stringify(['edit']), stars: 2 })
+            .expect(200);
+        expect(result.body).toEqual([{ id: expect.any(Number), values: expect.objectContaining({ key, ...update }) }]);
+        expect((await api().get('/details').query({ key }).expect(200)).body).toMatchObject(update);
+        await api()
+            .get('/allTags')
+            .expect('Cache-Control', 'no-store')
+            .expect(200, { edit: 1, ['__proto__']: 1 });
+    };
+    await verify();
+    jest.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+        throw new Error('disk full');
+    });
+    await save(edits).expect(500);
+    await verify();
+    await server.rescan();
+    await verify();
+
+    const cleared = { stars: null, tags: null };
+    await save(cleared).expect(200, cleared);
+    expect((await api().get('/details').query({ key }).expect(200)).body).toMatchObject(cleared);
+    await api().get('/search?stars=2').expect(200, []);
+    await api().get('/allTags').expect(200, {});
 });
 
 it('rejects collisions and unindexable names without changing either video or its edits', async () => {

@@ -53,15 +53,18 @@ export const parseUrl = (url: string): { urlPath: string; params?: RequestParams
             const separator = pair.indexOf('=');
             if (separator < 1) throw new URIError('Expected a query parameter with a value');
             const key = decodeURIComponent(pair.slice(0, separator));
+            if (key === '__proto__') throw new URIError('Invalid parameter name');
             const value = pair.slice(separator + 1);
             const decodedValue = decodeURIComponent(value.replace(/\+/g, ' '));
-            if (key === 'key') {
-                if (Object.hasOwn(map, key)) throw new URIError('Duplicate video key');
-                map[key] = decodedValue;
+            if (Object.hasOwn(map, key)) {
+                if (key === 'key') throw new URIError('Duplicate video key');
+                console.warn(`Duplicate param name is not allowed: "${key}" has "${map[key]}" already / skipped "${decodedValue}"`);
                 return map;
             }
-            if (map[key] !== undefined) {
-                console.warn(`Duplicate param name is not allowed: "${key}" has "${map[key]}" already / skipped "${decodedValue}"`);
+            // Identifiers, names and folder paths are literal strings, even for a directory named "2026".
+            if (key === 'key' || (urlPath === '/rename' && key === 'name') || (urlPath === '/move' && key === 'dest')) {
+                if (decodedValue.includes('\0')) throw new URIError('Invalid path parameter');
+                map[key] = decodedValue;
                 return map;
             }
             try {
@@ -108,7 +111,7 @@ export const handleRequestEnd = async (context: RequestContext, response: Server
         if (handlerResponse === undefined) {
             writeBadRequest(response, origin);
         } else {
-            const { maxAge, body } = handlerResponse;
+            const { maxAge, body, status = 200 } = handlerResponse;
             if (isErrorResponse(body)) {
                 writeErrorResponse(response, body, origin);
             } else if (isStaticFileResponse(body)) {
@@ -154,7 +157,7 @@ export const handleRequestEnd = async (context: RequestContext, response: Server
                     })
                     .pipe(response);
             } else {
-                response.writeHead(200, buildJsonResponseHeaders(origin, maxAge));
+                response.writeHead(status, buildJsonResponseHeaders(origin, maxAge));
                 response.write(JSON.stringify(body));
                 response.end();
             }

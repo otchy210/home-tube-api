@@ -1,7 +1,7 @@
 import { AnyRequestHandler, RequestContext, RequestHandlerResponse, RequestParams } from '../types';
 import logger from '../utils/logger';
 import { validateAndGetVideo } from '../utils/ServerRequestUtils';
-import { BAD_REQUEST, FORBIDDEN, CONFLICT, INTERNAL_SERVER_ERROR, isErrorResponse } from '../utils/ServerResponseUtils';
+import { BAD_REQUEST, FORBIDDEN, CONFLICT, INTERNAL_SERVER_ERROR, isErrorResponse, videoValues } from '../utils/ServerResponseUtils';
 import { useStorageManager } from '../videos/StorageManager';
 import { useVideoCollection } from '../videos/VideoCollection';
 
@@ -46,7 +46,7 @@ export const handleVideoPathUpdate = async ({ params }: RequestContext, options:
     if (results.length !== 1 || results[0].values.key !== video.key) {
         return { body: INTERNAL_SERVER_ERROR };
     }
-    return { body: results[0].values };
+    return { body: videoValues(results[0].values, 'summary') };
 };
 
 export type VideoPathUpdateHandler = AnyRequestHandler & {

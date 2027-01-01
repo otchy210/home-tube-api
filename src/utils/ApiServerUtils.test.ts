@@ -19,6 +19,12 @@ describe('parseArgv', () => {
 });
 
 describe('parseUrl', () => {
+    it('treats identifiers and file operations as literal strings', () => {
+        expect(parseUrl('/move?key=123&dest=2026').params).toEqual({ key: '123', dest: '2026' });
+        expect(parseUrl('/rename?name=123.mp4').params).toEqual({ name: '123.mp4' });
+        expect(() => parseUrl('/rename?name=bad%00.mp4')).toThrow(URIError);
+    });
+
     it('works', () => {
         expect(parseUrl('/serverStatus?')).toStrictEqual({ urlPath: '/serverStatus' });
         expect(parseUrl('/noparams')).toStrictEqual({

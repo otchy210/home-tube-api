@@ -1,5 +1,15 @@
 import { ServerResponse } from 'http';
+import { Values } from '@otchy/sim-doc-db/dist/types';
 import { ErrorResponse, StaticFileResponse } from '../types';
+
+// The index uses "length" for a category. Only a detail response can supply seconds.
+export const videoValues = ({ length, ...values }: Values, view: 'summary' | 'details'): Values => {
+    if (typeof length === 'string') {
+        values.lengthTag = length;
+        if (view === 'summary') values.length = length; // Older clients read the category here.
+    }
+    return values;
+};
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const isErrorResponse = (candidate: any): candidate is ErrorResponse => {
@@ -58,6 +68,8 @@ const buildResponseHeaders = (contentType: string, origin: string | undefined, m
     }
     if (maxAge > 0) {
         responseHeaders['Cache-Control'] = `public, max-age=${maxAge * 1000}, immutable`;
+    } else {
+        responseHeaders['Cache-Control'] = 'no-store';
     }
     return responseHeaders;
 };

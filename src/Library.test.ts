@@ -20,6 +20,7 @@ import { join } from 'path';
 import request from 'supertest';
 import ApiServer from './ApiServer';
 import { VideoDocument } from './types';
+import * as configStore from './utils/AppConfigUtils';
 import logger from './utils/logger';
 import { parsePath } from './utils/PathUtils';
 import { sha256 } from './utils/StringUtils';
@@ -36,6 +37,7 @@ const seed = join(root, 'seed.mp4');
 const appConfig = join(root, 'config.json');
 const active = join(root, 'active');
 const archive = join(root, 'archive');
+const config = { storages: [active, archive].map((path) => ({ path, enabled: true })) };
 const current = join(active, 'example.mp4');
 const legacy = join(archive, 'trip.mp4');
 const oldDir = parsePath(legacy).metaDir;
@@ -55,9 +57,9 @@ const inventory = (path: string): unknown[] =>
 
 beforeAll(() => {
     writeVideoId(fixture, seed, id);
-    writeFileSync(appConfig, JSON.stringify({ storages: [active, archive].map((path) => ({ path, enabled: true })) }));
 });
 beforeEach(async () => {
+    writeFileSync(appConfig, JSON.stringify(config));
     jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
     jest.spyOn(logger, 'error').mockImplementation(() => undefined);
     mkdirSync(dir, { recursive: true });
@@ -118,6 +120,101 @@ it('allows browsing legacy videos on a writable disk without any implicit writes
         .send({ tags: ['edit'] })
         .expect(200);
     expect(JSON.parse(readFileSync(join(dir, 'properties.json'), 'utf8'))).toEqual({ stars: 5, tags: ['edit'], other: 'preserved' });
+});
+
+it('only applies valid configuration updates after saving', async () => {
+    const origin = 'http://example.test';
+    const errors = [
+        { message: "Storage doesn't exist", source: 'missing-folder' },
+        { message: "ffmpeg command doesn't exist", source: 'missing-ffmpeg' },
+    ];
+    await api()
+        .post('/appConfig')
+        .set('Origin', origin)
+        .send({ storages: [{ path: 'missing-folder', enabled: true }], ffmpeg: 'missing-ffmpeg' })
+        .expect('Access-Control-Allow-Origin', origin)
+        .expect('Content-Type', /application\/json/)
+        .expect(400, errors);
+    for (const body of [
+        null,
+        true,
+        [],
+        {},
+        { unknown: 1 },
+        { ffmpeg: 1 },
+        { storages: {} },
+        { storages: [null] },
+        { storages: [{ path: 'test', enabled: 'no' }] },
+    ]) {
+        await api().post('/appConfig').type('json').send(JSON.stringify(body)).expect(400, '');
+    }
+    await api().get('/appConfig').expect(200, config);
+    expect(JSON.parse(readFileSync(appConfig, 'utf8'))).toEqual(config);
+
+    const update = { storages: [{ path: 'offline', enabled: false }] };
+    jest.spyOn(configStore, 'saveAppConfig').mockImplementationOnce(() => {
+        throw new Error('disk full');
+    });
+    await api().post('/appConfig').send(update).expect(500, '');
+    await api().get('/appConfig').expect(200, config);
+    await api().get('/details').query({ key }).expect(200);
+    await api().get('/allTags').expect(200, { new: 1, trip: 1 });
+
+    await api().post('/appConfig').send(update).expect(200, update);
+    await api().get('/search').expect(200, []);
+    await api().get('/details').query({ key }).expect(404);
+    await api().get('/allTags').expect(200, {});
+    const updated = { ...update, ffmpeg: '' };
+    await api().post('/appConfig').send({ ffmpeg: '' }).expect(200, updated);
+    expect(JSON.parse(readFileSync(appConfig, 'utf8'))).toEqual(updated);
+});
+
+it('keeps a partial legacy length category separate from seconds without writing metadata', async () => {
+    const file = join(oldDir, 'meta.json');
+    writeFileSync(file, JSON.stringify({ length: 125 }));
+    const before = inventory(archive);
+    await server.rescan();
+    const result = await api().get('/search?length=short').expect(200).expect('Cache-Control', 'no-store');
+    expect(result.body).toHaveLength(1);
+    const { values } = result.body[0];
+    expect(values).toMatchObject({ path: legacy, readOnly: true, length: 'short', lengthTag: 'short' });
+    const details = (await api().get('/details').query({ key: values.key }).expect(200)).body;
+    expect(details).toMatchObject({ path: legacy, readOnly: true, lengthTag: 'short' });
+    expect(details).not.toHaveProperty('length');
+    expect(inventory(archive)).toEqual(before);
+
+    const complete = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...complete, name: 'trip.mp4', length: -1 }));
+    await server.rescan();
+    const old = (await search()).find((v) => v.path === legacy)!;
+    expect(old).not.toHaveProperty('lengthTag');
+    expect(old).not.toHaveProperty('length');
+    expect((await api().get('/details').query({ key: old.key }).expect(200)).body).not.toHaveProperty('length');
+});
+
+it('rejects malformed search conditions instead of passing them to an index', async () => {
+    for (const query of [
+        'names=null',
+        'names=[]',
+        'names=[1]',
+        'tags={}',
+        'stars=6',
+        'length=120',
+        'size=other',
+        'unknown=1',
+        'constructor=1',
+        '__proto__=1',
+    ]) {
+        await api()
+            .get('/search?' + query)
+            .expect(400);
+    }
+    expect((await api().get('/search?page=2').expect(200)).body).toHaveLength(2);
+    const result = await api()
+        .get('/search')
+        .query({ names: 'example', tags: JSON.stringify(['new']), stars: 5 })
+        .expect(200);
+    expect(result.body).toEqual([{ id: expect.any(Number), values: expect.objectContaining({ key }) }]);
 });
 
 it('expires old keys immediately when the path is reused, without linking old edits to a new video', async () => {
@@ -231,7 +328,10 @@ it('re-probes a same-path replacement, drops stale codec and previews, and prese
     renameSync(output, current);
     await server.rescan();
     const details = (await api().get('/details').query({ key }).expect(200)).body;
-    expect(details).toMatchObject({ key, width: 320, height: 180, length: 1, stars: 5, tags: ['new'] });
+    expect(details).toMatchObject({ key, width: 320, height: 180, length: 1, lengthTag: 'moment', stars: 5, tags: ['new'] });
+    expect((await search()).find((video) => video.key === key)).toMatchObject({ width: 320, height: 180, size: 'sd', length: 'moment', lengthTag: 'moment' });
+    await api().get('/search?size=fhd').expect(200, []);
+    await api().get('/allTags').expect(200, { new: 1, trip: 1 });
     expect(details).not.toHaveProperty('acodec');
     const meta = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8'));
     expect(meta).toMatchObject({ name: 'example.mp4', width: 320, height: 180, fileSize: lstatSync(current).size });

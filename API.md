@@ -6,7 +6,7 @@ All responses are JSON unless otherwise noted. Many endpoints require a video
 
 Search results (`values`) and details include `key` and `readOnly`. Pass the exact key once. A registered video's key is `v1.<UUID>` and remains valid across moves and renames. A `legacy.<UUID>` key is temporary and can expire after a rescan or restart. Save a new bookmark after [migration](MIGRATION.md). Path-based bookmarks are retired. An unknown, expired or ambiguous key returns 404. Edits to read-only videos return 403. Library requests wait for the initial scan. Configuration and status remain available.
 
-The API no longer exposes conversion endpoints, jobs or the `mp4` field. Media responses use `Cache-Control: no-store`.
+The API no longer exposes conversion endpoints, jobs or the `mp4` field. Built-in JSON and media responses use `Cache-Control: no-store`. Check the HTTP status first. Errors usually have an empty body.
 
 ## Endpoints
 
@@ -16,27 +16,30 @@ Return the current application configuration.
 Response body: `AppConfig`
 
 ### POST `/appConfig`
-Update the application configuration. The request body must be a partial
-`AppConfig` object. On success the updated configuration is returned. Validation
-errors are returned as an array when inputs are invalid.
+Send a partial `AppConfig` with `storages` (an array of objects with string `path` and boolean `enabled`) or `ffmpeg` (a string, empty to reset), or both.
+
+- 200 returns the saved configuration.
+- 400 with a nonempty array of `{ message, source }` reports missing enabled storage paths or an invalid FFmpeg path. API 0.16.0 returned this array with 200. Clients supporting both versions should check the body before confirming a save.
+- 400 with an empty body reports malformed input. 500 signals a server failure, including a failed write.
 
 ### GET `/search`
 Search videos. When no query parameters are provided all indexed videos are
 returned. Supported parameters:
 
-- `names`: string to search in file path tokens
+- `names` searches path tokens using a string or a nonempty JSON array of strings.
 - `length`: one of `moment`, `short`, `middle`, `long`, `movie`
 - `size`: one of `sd`, `hd`, `fhd`, `4k`, `8k`
 - `stars`: number 1-5
-- `tags`: comma separated tags
+- `tags` accepts a string or a nonempty JSON array of strings. Encode arrays as a single query parameter, for example `tags=%5B%22trip%22%5D`.
 
-Response body: array of `VideoDocument`.
+Use arrays for numeric or JSON-like words, such as `["2026"]`, so they remain strings.
+The result is an array of `VideoDocument` objects with `id` and `values`. Invalid filters return 400. The server ignores `page`. In search, rename and move responses, `lengthTag` is the optional duration category. The old `length` field remains a string alias in those responses.
 
 ### GET `/details`
 Get metadata and properties for a single video.
 Required query parameter: `key`.
 
-Response body: `VideoDetails`.
+`VideoDetails` can include `lengthTag`. Here `length` is always a positive number of seconds when available. It is omitted until the metadata is complete. The optional `duration` is display text.
 
 ### POST `/properties`
 Update stars or tags of a video.
@@ -103,7 +106,7 @@ Response body: array of `Folder` objects.
 
 検索結果の `values` と詳細に `key` と `readOnly` を返します。取得したキーをそのまま 1 回だけ指定します。登録済みの `v1.<UUID>` は改名・移動後も変わりません。`legacy.<UUID>` は再走査・再起動で失効し得る一時キーです。旧パス由来のリンクは廃止しました。[移行](MIGRATION.md)後にリンクを保存し直してください。不明・失効・重複したキーは 404、読み取り専用の動画に対する変更は 403 を返します。初回走査中も設定と状態は取得できます。動画の要求は走査の完了を待ちます。
 
-変換 API・変換ジョブ・応答の `mp4` は廃止しました。動画と画像は `Cache-Control: no-store` で配信します。
+変換 API・変換ジョブ・応答の `mp4` は廃止しました。標準の JSON、動画、画像は `Cache-Control: no-store` で配信します。エラー時は原則として本文が空なので、先に HTTP ステータスを確認してください。
 
 ## エンドポイント
 
@@ -113,24 +116,30 @@ Response body: array of `Folder` objects.
 レスポンスボディ: `AppConfig`
 
 ### POST `/appConfig`
-アプリケーション設定を更新します。リクエストボディには部分的な `AppConfig` オブジェクトを指定します。成功すると更新された設定を返します。入力が不正な場合はバリデーションエラーが配列で返されます。
+部分更新する `AppConfig` に `storages`（文字列の `path` と真偽値の `enabled` を含むオブジェクトの配列）、`ffmpeg`（文字列、空文字で初期設定に戻す）の一方または両方を指定します。
+
+- 200 で保存済みの設定を返します。
+- 有効なストレージや FFmpeg のパスが存在しない場合は 400 と 1 件以上の `{ message, source }` の配列を返します。API 0.16.0 はこの配列を 200 で返すため、両版に対応する場合は本文も確認してください。
+- 入力形式の不正は本文のない 400、書き込み失敗を含むサーバーのエラーは 500 です。
 
 ### GET `/search`
 動画を検索します。クエリパラメータを指定しない場合、すべての動画が返されます。利用可能なパラメータ:
 
-- `names`: パスのトークンに対して検索する文字列
+- `names` はパスの検索語を文字列か 1 件以上の文字列の JSON 配列で指定します。
 - `length`: `moment`, `short`, `middle`, `long`, `movie` のいずれか
 - `size`: `sd`, `hd`, `fhd`, `4k`, `8k` のいずれか
 - `stars`: 1-5 の数字
-- `tags`: カンマ区切りのタグ
+- `tags` は文字列か 1 件以上の文字列の JSON 配列で指定します。配列は `tags=%5B%22trip%22%5D` のように一つの値にエンコードします。
 
-レスポンスボディ: `VideoDocument` の配列
+数値や JSON としても読める検索語は `["2026"]` のように配列で指定すると文字列のまま検索できます。
+
+`id` と `values` を持つ `VideoDocument` の配列を返します。不正な検索条件は 400 になり、`page` は無視します。検索・改名・移動の応答では長さの区分を `lengthTag` に返します。区分が判明している場合は互換性のため `length` にも同じ文字列を返します。
 
 ### GET `/details`
 単一の動画のメタデータとプロパティを取得します。
 必須クエリパラメータ: `key`
 
-レスポンスボディ: `VideoDetails`
+`VideoDetails` は長さの区分を `lengthTag` に、再生秒数を正の数値の `length` に返します。メタデータが揃うまで秒数は省略します。`duration` は表示用の文字列です。
 
 ### POST `/properties`
 動画の star やタグを更新します。

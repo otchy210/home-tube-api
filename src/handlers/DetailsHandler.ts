@@ -1,6 +1,6 @@
 import { RequestHandler, RequestMethod } from '../types';
 import { validateAndGetVideo } from '../utils/ServerRequestUtils';
-import { isErrorResponse } from '../utils/ServerResponseUtils';
+import { isErrorResponse, videoValues } from '../utils/ServerResponseUtils';
 import { useMetaManager } from '../videos/MetaManager';
 import { usePropertiesManager } from '../videos/PropertiesManager';
 
@@ -16,6 +16,6 @@ export const detailsHandler: RequestHandler & { get: RequestMethod } = {
         const meta = metaManager.getRequiredMeta(path);
         const propertiesManager = usePropertiesManager();
         const properties = propertiesManager.get(path);
-        return { body: { ...video, ...meta, ...properties } };
+        return { body: { ...videoValues(video, 'details'), ...meta, ...properties } };
     },
 };
