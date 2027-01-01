@@ -2,6 +2,8 @@
 
 API Server for HomeTube.
 
+Version 0.16.0 introduces persistent video IDs. Use it with HomeTube Web 0.11.0. Older libraries open read-only. To install the separate migration command, run `npm install --global @otchy/home-tube-api@0.16.0` and read the [migration and recovery guide](MIGRATION.md) before making changes.
+
 ## Repository overview
 
 The project is a TypeScript/Node.js API server called **HomeTube API**. The entry point is `src/index.ts` which exports `ApiServer`. `npm start` runs `bin/home-tube-api` against the compiled files in `dist/`. Run `npm run build` after changing TypeScript sources.
@@ -67,6 +69,8 @@ $ git config --local core.hooksPath .githooks
 - `npm ci` で TypeScript 6.0.3、`@otchy/sim-doc-db` 0.12.0 を含む依存パッケージがロックファイルに従ってインストールされ、`prepare` で初回ビルドも実行されます。
 
 ### 動画処理
+
+0.16.0 から永続 ID に対応しました。Web 0.11.0 と組み合わせてください。移行コマンドは `npm install --global @otchy/home-tube-api@0.16.0` で導入できます。まず `home-tube-migrate --help` で使い方を確認してください。
 
 `ffmpeg` と `ffprobe` をインストールしてください。HomeTube は動画全体の `home_tube_video_id` と同じ親にある `.home-tube/<UUID>/` を対応付けます。起動時と 10 分ごとに有効なルートをまとめて走査し、メモリ上に索引を作ります。重複・欠落・競合は自動修復しません。ライブラリのコピー時には隠しフォルダを含めてください。
 
