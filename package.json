@@ -17,6 +17,7 @@
     },
     "scripts": {
         "build": "rm -rf dist/* && tsc -p tsconfig.build.json",
+        "migrate": "node bin/home-tube-migrate",
         "test": "tsc --noEmit && node --experimental-vm-modules node_modules/jest/bin/jest.js",
         "lint": "eslint src",
         "lint:fix": "eslint --fix src",

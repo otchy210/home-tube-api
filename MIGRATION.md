@@ -11,6 +11,22 @@
 - The command works on a single directory and its descendants. Include `--config PATH` to check the selected directory against your other configured roots and check UUIDs across them. Supply a trusted configuration with accessible storage paths. Without a config, only the selected root is visible to the command. Avoid nested or aliased watched roots.
 - An external optimizer can run first if **the directory and full filename stay the same**, including the extension. Check all outputs before a batch operation. If an extension will change, migrate first. Ensure the optimizer preserves the global `home_tube_video_id` tag and verify each result. HomeTube does not call the optimizer.
 
+## Run from the home-tube-api repository
+
+After the initial `npm ci`, use the local CLI directly. No global install or environment variables are needed. Pass paths after `--` and quote paths with spaces. Relative paths start at the repository root.
+
+```sh
+npm run migrate -- "/media/My Videos"
+```
+
+This previews one root without writing. Review the report below and stop all writers before applying. Choose a fresh backup location explicitly, on a volume with enough space and outside all watched folders.
+
+```sh
+npm run migrate -- "/media/My Videos" --apply --backup "/backups/videos-01"
+```
+
+All CLI options work here. For checks across roots, append `--config "$HOME/.home-tube-config.json"` to both commands. For recovery, use the same root and backup paths and replace `--apply` with `--resume` or `--rollback`. Run `npm run migrate -- --help` for usage.
+
 ## Preview and apply
 
 ```sh
