@@ -4,8 +4,9 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parsePath } from '../utils/PathUtils';
 import { isVideoName } from '../videos/StorageMonitor';
-import { assertCanWriteVideoId, isVideoId, readVideoId } from '../videos/VideoIdentity';
+import { assertCanWriteVideoId, isVideoId, readVideoId, UnsupportedRemuxError } from '../videos/VideoIdentity';
 import { Directory, FileState, ensure, exists, folderId, inside, metadataBytes, properties, readJson, regular, rootPath, snapshot } from './files';
+import { previewTagging } from './verification';
 
 export type Request = {
     root: string;
@@ -14,7 +15,7 @@ export type Request = {
     register?: string;
     split?: string;
     ffmpeg?: string;
-    mode: 'check' | 'apply' | 'resume' | 'rollback';
+    mode: 'check' | 'apply' | 'resume' | 'rollback' | 'check-rollback';
 };
 
 export type Entry = {
@@ -27,8 +28,8 @@ export type Entry = {
     folder?: Directory;
 };
 
-type Report = { path: string; status: 'ready' | 'unchanged' | 'held'; reason?: string; action?: Entry['action'] };
-const writable = (path: string) => {
+type Report = { path: string; status: 'ready' | 'unchanged' | 'held'; reason?: string; action?: Entry['action']; warning?: string };
+export const writable = (path: string) => {
     accessSync(path, constants.W_OK);
     ensure(lstatSync(path).mode & 0o222, 'Read-only: ' + path);
 };
@@ -185,6 +186,41 @@ export function checkResume(args: Request, roots: string[], entries: Entry[]) {
     }
 }
 
+const checkSource = (file: string, source: FileState) => {
+    const current = regular(file);
+    ensure(current.token === source.token && current.bytes === source.bytes, 'Video changed during inspection');
+    ensure(current.changed === source.changed, 'Video ctime changed during inspection. Pause other writers and preview again.');
+};
+
+function preview(args: Request, roots: string[], entries: Entry[], reports: Report[]) {
+    const excluded = args.backup ? [...roots, args.backup] : roots;
+    const planned = new Map(reports.filter((r) => r.status === 'ready').map((r) => [r.path, r]));
+    for (const item of entries) {
+        if (item.previous === item.id) continue;
+        const report = planned.get(item.path)!;
+        try {
+            const warning = previewTagging(join(args.root, item.path), item.id, args.ffmpeg, excluded);
+            if (warning) report.warning = warning;
+        } catch (error) {
+            report.status = 'held';
+            report.reason = error instanceof UnsupportedRemuxError ? message(error) : 'Preview failed. Resolve before applying: ' + message(error);
+        }
+    }
+    // A long preview may outlive changes to one of the earlier entries.
+    return entries.filter((item) => {
+        const report = planned.get(item.path)!;
+        const { path, old, target } = paths(args.root, item);
+        try {
+            checkSource(path, item.source);
+            ensure(!exists(target) && (item.folder ? isDeepStrictEqual(snapshot(old), item.folder) : !exists(old)), 'Managed files changed during inspection');
+        } catch (error) {
+            report.status = 'held';
+            report.reason = message(error);
+        }
+        return report.status === 'ready';
+    });
+}
+
 export function plan(args: Request, roots: string[]) {
     const { root, ffmpeg } = args;
     const focus = args.register ?? args.split;
@@ -198,7 +234,7 @@ export function plan(args: Request, roots: string[]) {
         const tagged = previous && join(home, previous);
         if (focus && path !== focus) continue;
         try {
-            ensure(isDeepStrictEqual(regular(file), source), 'Video changed during inspection');
+            checkSource(file, source);
             ensure(count.get(legacy) === 1, 'Ambiguous normalized name');
             const hasLegacy = exists(legacy);
             let folder: Directory | undefined;
@@ -266,16 +302,19 @@ export function plan(args: Request, roots: string[]) {
             reports.some((report) => report.path === focus),
             'Select a video by its exact relative path'
         );
-    const deletions = entries.flatMap((entry) =>
+    // Apply backs up every candidate before attempting its real remux.
+    // Reserve that space even for a video the trial remux could not preserve.
+    const ready = args.mode === 'check' ? preview(args, roots, entries, reports) : entries;
+    const deletions = ready.flatMap((entry) =>
         entry.action === 'migrate' && entry.folder?.files['converted.mp4'] ? [entry.folder.files['converted.mp4']] : []
     );
     const backupBytes = entries.reduce((bytes, e) => bytes + e.source.bytes + metadataBytes(e.folder), 0);
     const stagingBytes = entries.reduce((bytes, e) => Math.max(bytes, e.source.bytes + metadataBytes(e.folder)), 0);
     return {
-        entries,
+        entries: ready,
         summary: {
             root,
-            ready: entries.length,
+            ready: ready.length,
             unchanged: reports.filter((r) => r.status === 'unchanged').length,
             held: reports.filter((r) => r.status === 'held').length,
             conversions: deletions.length,

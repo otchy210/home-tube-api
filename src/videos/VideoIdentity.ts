@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'child_process';
+import { execFile, execFileSync, spawnSync } from 'child_process';
 import { existsSync, lstatSync, statSync, Stats } from 'fs';
 import { stat } from 'fs/promises';
 import { basename, dirname, extname, join, resolve } from 'path';
@@ -118,7 +118,7 @@ const checkSource = (path: string, ffmpeg?: string): Probe => {
     const input = probe(path, ffmpeg, true);
     const ext = extname(path).toLowerCase();
     const format = input.format.format_name.split(',');
-    if (!(ext === '.mkv' ? format.includes('matroska') : ['.mp4', '.m4v', '.mov'].includes(ext) && format.includes('mov'))) {
+    if (!(['.mkv', '.webm'].includes(ext) ? format.includes('matroska') : ['.mp4', '.m4v', '.mov'].includes(ext) && format.includes('mov'))) {
         throw new Error('Unsupported video container');
     }
     videoId(input);
@@ -127,7 +127,7 @@ const checkSource = (path: string, ffmpeg?: string): Probe => {
         if (stream.codec_type === 'attachment' && ext === '.mkv') continue;
         if (stream.codec_tag_string === 'tmcd' && stream.tags?.timecode && input.streams.some((s) => isVideo(s) && s.tags?.timecode === stream.tags?.timecode))
             continue;
-        if (!stream.codec_name || (ext !== '.mkv' && stream.disposition.attached_pic)) {
+        if (!stream.codec_name || (ext === '.m4v' && stream.disposition.attached_pic)) {
             throw new UnsupportedRemuxError('Cannot preserve this video track');
         }
     }
@@ -147,25 +147,21 @@ const streamChecksums = (path: string, ffmpeg: string): string => {
     return result;
 };
 
-const preservedTags = ({ format }: Probe) => {
+const preservedTags = ({ format }: Probe, remux: boolean) => {
     const tags = Object.fromEntries(
         Object.entries(format.tags ?? {}).filter(([key, value]) => {
             // FFmpeg records its own muxer version when writing a new container.
-            return key.toLowerCase() !== tag && !(key.toLowerCase() === 'encoder' && /^Lavf[\d.]+$/.test(value));
+            return key.toLowerCase() !== tag && !(remux && key.toLowerCase() === 'encoder' && /^Lavf[\d.]+$/.test(value));
         })
     );
     // MOV can expose the same timestamp in both the movie header and the metadata dictionary.
     const timestamp = tags.creation_time?.split(';');
-    if (timestamp?.length === 2 && timestamp[0] === timestamp[1]) tags.creation_time = timestamp[0];
+    if (remux && timestamp?.length === 2 && timestamp[0] === timestamp[1]) tags.creation_time = timestamp[0];
     return tags;
 };
 
-// The caller owns the staging directory. Publish only after this function returns successfully.
-export const writeVideoId = (input: string, output: string, id: string, ffmpeg = 'ffmpeg'): void => {
-    if (!isVideoId(id)) throw new Error('Invalid HomeTube video ID');
-    if (extname(input).toLowerCase() !== extname(output).toLowerCase()) throw new Error('Cannot change video container');
-    if (lstatSync(output, { throwIfNoEntry: false })) throw new Error('Output already exists');
-    const source = checkSource(input, ffmpeg);
+// Also used to reconstruct an already published video from a pre-tag-editor journal.
+const remuxVideo = (source: Probe, input: string, output: string, id: string, ffmpeg: string) => {
     const args = [...inputArgs(input), '-n', '-map_metadata', '0', '-map_chapters', '0', '-metadata', `${tag}=${id}`];
     if (extname(input).toLowerCase() !== '.mkv') {
         args.push('-movflags', '+use_metadata_tags+faststart');
@@ -179,15 +175,41 @@ export const writeVideoId = (input: string, output: string, id: string, ffmpeg =
         }
     }
     execFileSync(ffmpeg, [...args, resolve(output)], { ...options, stdio: 'pipe' });
+};
+
+// Both libraries are async. Keep the synchronous journal's exclusive access until
+// the editor has closed the staged file. Only a known format refusal is a hold.
+const editTags = (input: string, output: string, id: string, previous?: string) => {
+    const args = [require.resolve('./tags/edit'), resolve(input), resolve(output), id];
+    if (previous) args.push(previous);
+    const child = spawnSync(process.execPath, args, options);
+    if (child.error) throw child.error;
+    if (child.status === 0) return;
+    const reason = child.stderr.trim() || `Tag editor stopped (${child.signal ?? child.status})`;
+    if (child.status === 2) throw new UnsupportedRemuxError(reason);
+    throw new Error(reason);
+};
+
+// The caller owns the staging directory. Publish only after this function returns successfully.
+export const writeVideoId = (input: string, output: string, id: string, ffmpeg = 'ffmpeg', legacy = false): void => {
+    if (!isVideoId(id)) throw new Error('Invalid HomeTube video ID');
+    const ext = extname(input).toLowerCase();
+    if (ext !== extname(output).toLowerCase()) throw new Error('Cannot change video container');
+    if (lstatSync(output, { throwIfNoEntry: false })) throw new Error('Output already exists');
+    const source = checkSource(input, ffmpeg);
+    const remux = legacy || ext === '.mkv' || ext === '.m4v';
+    if (remux) remuxVideo(source, input, output, id, ffmpeg);
+    else editTags(input, output, id, videoId(source));
     const result = probe(output, ffmpeg, true);
-    if (videoId(result) !== id) throw new UnsupportedRemuxError('Video ID did not survive remuxing');
-    if (!isDeepStrictEqual(preservedTags(source), preservedTags(result))) throw new UnsupportedRemuxError('Container tags changed during remuxing');
-    if (!isDeepStrictEqual(source.chapters, result.chapters)) throw new UnsupportedRemuxError('Chapters changed during remuxing');
+    if (videoId(result) !== id) throw new UnsupportedRemuxError('Video ID did not survive tagging');
+    if (!isDeepStrictEqual(preservedTags(source, remux), preservedTags(result, remux)))
+        throw new UnsupportedRemuxError('Container tags changed during tagging');
+    if (!isDeepStrictEqual(source.chapters, result.chapters)) throw new UnsupportedRemuxError('Chapters changed during tagging');
     if (
         !isDeepStrictEqual(source.streams, result.streams) ||
         source.format.duration !== result.format.duration ||
         streamChecksums(input, ffmpeg) !== streamChecksums(output, ffmpeg)
     ) {
-        throw new UnsupportedRemuxError('Media streams changed during remuxing');
+        throw new UnsupportedRemuxError('Media streams changed during tagging');
     }
 };

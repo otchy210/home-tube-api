@@ -3,7 +3,7 @@
 'use strict';
 
 try {
-    console.log(require('../dist/migration/cli').main(process.argv.slice(2)));
+    console.log(require('../dist/migration/cli').main(process.argv.slice(2), console.warn));
 } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

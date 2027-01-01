@@ -60,7 +60,9 @@
         "preset": "ts-jest"
     },
     "dependencies": {
+        "@dantheman827/taglib-ts": "0.2.0",
         "@otchy/sim-doc-db": "^0.12.0",
+        "music-metadata": "13.12.0",
         "send": "^1.2.1",
         "yargs": "^18.2.1"
     }

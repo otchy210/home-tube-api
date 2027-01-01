@@ -2,6 +2,7 @@
     "compilerOptions": {
         "target": "es2022",
         "module": "NodeNext",
+        "rewriteRelativeImportExtensions": true,
         "rootDir": "src",
         "strict": true,
         "isolatedModules": true,
