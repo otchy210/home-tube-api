@@ -60,17 +60,35 @@ const lock = (folder: string) => {
     }
 };
 
+// Resolve aliases such as /tmp before checking watched roots. Do not create
+// anything until the plan and the free space on the target volume are known.
+const backupLocation = (input: string) => {
+    const target = resolve(input);
+    const names = [basename(target)];
+    let parent = dirname(target);
+    while (!exists(parent)) {
+        ensure(parent !== dirname(parent), 'Backup volume is unavailable');
+        names.unshift(basename(parent));
+        parent = dirname(parent);
+    }
+    const storage = realpathSync.native(parent);
+    folderId(storage);
+    const path = join(storage, ...names);
+    if (exists(path)) {
+        folderId(path);
+        ensure(realpathSync(path) === path, 'Use the canonical backup directory');
+        return { path, storage: path, missing: [] };
+    }
+    return { path, storage, missing: names };
+};
+
 export function runMigration(request: Request, checkpoint?: Run['checkpoint']) {
     const root = rootPath(request.root);
     ensure(root !== dirname(root), 'Choose a library folder');
     const args = { ...request, root };
     const mode = args.mode;
-    const input = args.backup && resolve(args.backup);
-    const backup = input && join(realpathSync(dirname(input)), basename(input));
-    if (backup && exists(backup)) {
-        folderId(backup);
-        ensure(realpathSync(backup) === backup, 'Use the canonical backup directory');
-    }
+    const location = args.backup ? backupLocation(args.backup) : undefined;
+    const backup = location?.path;
     args.backup = backup;
     const roots = configuredRoots(args);
     const home = join(root, '.home-tube');
@@ -87,12 +105,18 @@ export function runMigration(request: Request, checkpoint?: Run['checkpoint']) {
         const result = plan(args, roots);
         summary = result.summary;
         if (mode === 'check' || !result.entries.length) return summary;
-        ensure(backup, 'Supply --backup outside all watched folders');
-        ensure(!exists(backup) || readdirSync(backup).length === 0, 'Use an empty backup directory');
-        const storage = exists(backup) ? backup : dirname(backup);
+        ensure(location && backup, 'Supply --backup outside all watched folders');
+        const { storage, missing } = location;
         requireSpace(root, summary.stagingBytes + (lstatSync(storage).dev === lstatSync(root).dev ? summary.backupBytes : 0));
         requireSpace(storage, summary.backupBytes);
-        directory(backup);
+        let parent = storage;
+        for (const name of missing) {
+            parent = join(parent, name);
+            directory(parent);
+        }
+        folderId(backup);
+        ensure(realpathSync(backup) === backup, 'Use the canonical backup directory');
+        ensure(readdirSync(backup).length === 0, 'Use an empty backup directory');
         manifest = { version: 1, id: randomUUID(), root, roots, rootId: folderId(root), backup, entries: result.entries, status: 'prepared' };
     } else {
         ensure(backup, 'Use the same --backup as --apply');

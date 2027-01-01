@@ -376,6 +376,37 @@ describe('journal and selection boundaries', () => {
         expect(readdirSync(legacy)).toContain('converted.mp4');
         expect(existsSync(backup)).toBe(false);
     });
+    it('creates private backup parents only for an actual migration and reuses them for recovery', () => {
+        const parent = join(area, 'backups');
+        backup = join(parent, 'library A', 'run-01');
+        expect(invoke('--dry-run').ready).toBe(1);
+        expect(() => invoke('--resume')).toThrow();
+        expect(() => invoke('--rollback')).toThrow();
+        expect(existsSync(parent)).toBe(false);
+        expect(invoke('--apply').completed).toBe(1);
+        for (const path of [parent, join(parent, 'library A'), backup]) {
+            expect(statSync(path).mode & 0o077).toBe(0);
+        }
+        expect(invoke('--resume').status).toBe('complete');
+        expect(invoke('--rollback').status).toBe('restored');
+        expect(text(file)).toBe('legacy');
+        expect(() => invoke('--apply')).toThrow('empty backup');
+    });
+    it('rejects missing parents under watched roots even through a directory alias', () => {
+        const other = join(area, 'other');
+        const alias = join(area, 'alias');
+        const config = join(area, 'config.json');
+        mkdirSync(other);
+        symlinkSync(other, alias, 'dir');
+        writeFileSync(config, JSON.stringify({ storages: [{ path: root }, { path: other }] }));
+        backup = join(alias, 'nested', 'backup');
+        expect(() => invoke('--apply', '--config', config)).toThrow('Overlapping');
+        expect(readdirSync(other)).toEqual([]);
+        backup = join(file, 'backup');
+        expect(() => invoke('--apply')).toThrow();
+        expect(text(file)).toBe('legacy');
+        expect(existsSync(marker)).toBe(false);
+    });
     it('rejects ambiguous arguments, overlapping paths and insufficient storage before writing', () => {
         expect(() => invoke('--apply', '--dry-run')).toThrow('home-tube-migrate');
         expect(() => invoke('--register', '../outside.mp4')).toThrow('relative path');
@@ -386,7 +417,10 @@ describe('journal and selection boundaries', () => {
         jest.spyOn(fs, 'statfsSync').mockImplementation(() => {
             throw new Error('No space');
         });
+        const parent = join(area, 'missing');
+        backup = join(parent, 'nested', 'backup');
         expect(() => invoke('--apply')).toThrow('No space');
+        expect(existsSync(parent)).toBe(false);
         expect(existsSync(backup)).toBe(false);
         expect(existsSync(marker)).toBe(false);
     });
