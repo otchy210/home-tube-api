@@ -41,6 +41,7 @@ Allow time for two passes and space for two copies of the largest video in the O
 Warnings go to standard error. The JSON report on standard output includes a relative path for each item.
 
 - A `held` item includes a `reason`. The original stays in place when a safe edit cannot be verified. If the preview itself failed, fix the reported problem before applying. Operational errors such as a missing FFmpeg executable can interrupt an actual migration.
+  For MP4 and MOV, a message such as `Unsupported or malformed movie metadata: moov/udta/meta/hdlr expected mdir without keys, found mdta` identifies the structure that prevented the UUID edit. The video may still play normally. The same check reports the same reason during application.
 - A `ready` item with a `warning` passed the initial edit but may be difficult to recover if its attributes change. Inspect the warning and pause other writers.
 - `conversions` and `reclaimBytes` count removals for ready videos. The estimates for `backupBytes` and `stagingBytes` include candidates that failed trial editing because application backs them up before attempting the edit. Leave additional space for filesystem and container overhead.
 

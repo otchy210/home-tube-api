@@ -185,9 +185,8 @@ const editTags = (input: string, output: string, id: string, previous?: string) 
     const child = spawnSync(process.execPath, args, options);
     if (child.error) throw child.error;
     if (child.status === 0) return;
-    const reason = child.stderr.trim() || `Tag editor stopped (${child.signal ?? child.status})`;
-    if (child.status === 2) throw new UnsupportedRemuxError(reason);
-    throw new Error(reason);
+    if (child.status === 2) throw new UnsupportedRemuxError(child.stdout.trim() || 'Unsupported video metadata');
+    throw new Error(child.stderr.trim() || `Tag editor stopped (${child.signal ?? child.status})`);
 };
 
 // The caller owns the staging directory. Publish only after this function returns successfully.

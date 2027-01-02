@@ -7,11 +7,30 @@ import { updateBlob } from 'music-metadata';
 const key = 'home_tube_video_id';
 const freeform = '----:org.hometube:' + key;
 const limit = 64 * 1024 * 1024;
+const atomLimit = 100000;
 
 export class UnsupportedMovieError extends Error {}
 
-function check(ok: unknown, message = 'Unsupported or malformed movie metadata'): asserts ok {
+function check(ok: unknown, message: string): asserts ok {
     if (!ok) throw new UnsupportedMovieError(message);
+}
+
+function malformed(detail: string): never {
+    throw new UnsupportedMovieError('Unsupported or malformed movie metadata: ' + detail);
+}
+
+// Four-byte codes can be binary. Keep diagnostics printable and omit tag values.
+const codeLabel = (code: string) => (/^[ -~]{4}$/.test(code) ? code : '0x' + Buffer.from(code, 'latin1').toString('hex'));
+
+function checkMovieSize(bytes: number, stage: string) {
+    if (bytes <= 0) malformed(`${stage} moov has invalid size ${bytes} bytes`);
+    if (bytes > limit) malformed(`${stage} moov size ${bytes} bytes exceeds the ${limit / (1024 * 1024)} MiB limit`);
+}
+
+function checkHeader(atom: Buffer, path: string, minimum = 16) {
+    if (atom.length < minimum) malformed(`${path} needs at least ${minimum} bytes, found ${atom.length}`);
+    const flags = atom.readUInt32BE(8);
+    if (flags !== 0) malformed(`${path} expected version/flags 0, found 0x${flags.toString(16).padStart(8, '0')}`);
 }
 
 const number = (value: number) => {
@@ -33,15 +52,20 @@ const read = async (file: Blob, start: number, end: number) => Buffer.from(await
 function children(parent: Buffer, start = 8) {
     const list: Buffer[] = [];
     while (start < parent.length) {
-        check(parent.length - start >= 8 && list.length < 100000);
+        const remaining = parent.length - start;
+        if (remaining < 8) malformed(`${codeLabel(typeOf(parent))} has a truncated child header at offset ${start} (${remaining} of 8 bytes)`);
+        if (list.length >= atomLimit) malformed(`${codeLabel(typeOf(parent))} exceeds the limit of ${atomLimit} child atoms`);
         let size = parent.readUInt32BE(start);
         // Some QuickTime writers end meta with a zero-sized copyright
         // field. It is safe to retain that opaque suffix after an existing
         // item list. Never append an atom beyond it or change its size.
         if (!size && typeOf(parent) === 'meta' && parent[start + 4] === 0xa9 && list.some((item) => typeOf(item) === 'ilst')) {
-            size = parent.length - start;
+            size = remaining;
         }
-        check(size >= 8 && size <= parent.length - start);
+        if (size < 8 || size > remaining) {
+            const child = codeLabel(parent.toString('latin1', start + 4, start + 8));
+            malformed(`${codeLabel(typeOf(parent))}/${child} at offset ${start} has size ${size} (minimum 8, ${remaining} bytes remaining)`);
+        }
         list.push(parent.subarray(start, start + size));
         start += size;
     }
@@ -67,22 +91,28 @@ async function layout(file: Blob) {
     let count = 0;
     for (let start = 0; start < file.size;) {
         const header = await read(file, start, start + 16);
-        check(header.length >= 8 && ++count <= 100000);
+        if (header.length < 8) malformed(`truncated top-level atom header at byte ${start} (${header.length} of 8 bytes)`);
+        if (++count > atomLimit) malformed(`more than ${atomLimit} top-level atoms at byte ${start}`);
         const type = typeOf(header);
         const short = header.readUInt32BE();
-        check(short !== 1 || header.length === 16);
+        if (short === 1 && header.length !== 16) malformed(`${codeLabel(type)} at byte ${start} has a truncated 64-bit size`);
         const length = short === 1 ? Number(header.readBigUInt64BE(8)) : short || file.size - start;
         const end = start + length;
         const body = start + (short === 1 ? 16 : 8);
-        check(Number.isSafeInteger(end) && body <= end && end <= file.size);
+        if (!Number.isSafeInteger(end) || body > end || end > file.size) {
+            malformed(`${codeLabel(type)} at byte ${start} has invalid size ${length} (minimum ${body - start}, ${file.size - start} bytes remaining)`);
+        }
         if (type === 'moov') {
-            check(!movie && short === length && length <= limit);
+            if (movie) malformed(`duplicate moov atoms at bytes ${movie.start} and ${start}`);
+            if (short !== length) malformed(`moov at byte ${start} requires an explicit 32-bit size, found ${short === 1 ? 'extended size' : 'size 0'}`);
+            checkMovieSize(length, 'original');
             movie = { start, end };
         } else if (type === 'mdat') media.push({ start: body, end });
-        else check(['ftyp', 'wide', 'free', 'skip', 'uuid'].includes(type), 'Unsupported top-level movie atom: ' + type);
+        else check(['ftyp', 'wide', 'free', 'skip', 'uuid'].includes(type), 'Unsupported top-level movie atom: ' + codeLabel(type));
         start = end;
     }
-    check(movie && media.length === 1, 'Expected one movie and one media data atom');
+    if (!movie) malformed('missing moov atom');
+    if (media.length !== 1) malformed(`expected one mdat atom, found ${media.length}`);
     return { movie, media: media[0] };
 }
 
@@ -97,32 +127,35 @@ function adjustOffsets(moov: Buffer, media: Range, shift: number) {
             // A QuickTime meta can also live directly in moov or trak, and
             // can omit the FullBox version. Never move data it may reference.
             if (shift && type === 'udta') {
-                check(typeOf(parent) !== 'udta');
+                if (typeOf(parent) === 'udta') malformed('nested udta/udta is unsupported when moving media data');
                 visit(item, []);
             }
             if (shift && type === 'meta') {
-                check(item.length >= 12);
+                if (item.length < 12) malformed(`${typeOf(parent)}/meta needs at least 12 bytes, found ${item.length}`);
                 const fields = children(item, item.readUInt32BE(8) === 0 ? 12 : 8);
-                check(
-                    fields.every((field) => ['hdlr', 'keys', 'ilst', 'free'].includes(typeOf(field))),
-                    'Unsupported metadata references'
-                );
+                const unsupported = fields.find((field) => !['hdlr', 'keys', 'ilst', 'free'].includes(typeOf(field)));
+                if (unsupported) malformed(`unsupported ${typeOf(parent)}/meta/${codeLabel(typeOf(unsupported))} when moving media data`);
             }
             if (type === 'dinf') {
                 const refs = one(children(item), 'dref');
-                check(refs && refs.length >= 16 && refs.readUInt32BE(8) === 0);
+                if (!refs) malformed('dinf is missing dref');
+                checkHeader(refs, 'dinf/dref');
                 const entries = children(refs, 16);
-                check(entries.length === refs.readUInt32BE(12));
+                const declared = refs.readUInt32BE(12);
+                if (entries.length !== declared) malformed(`dinf/dref declares ${declared} entries, found ${entries.length}`);
                 for (const entry of entries) {
                     check(['url ', 'alis'].includes(typeOf(entry)) && entry.length === 12 && entry.readUInt32BE(8) === 1, 'External movie media reference');
                 }
             }
             if (type === path[0]) visit(item, path.slice(1));
             if (type !== 'stco' && type !== 'co64') continue;
-            check(typeOf(parent) === 'stbl' && item.length >= 16 && item.readUInt32BE(8) === 0);
+            if (typeOf(parent) !== 'stbl') malformed(`expected ${type} under stbl, found it under ${typeOf(parent)}`);
+            checkHeader(item, 'stbl/' + type);
             const width = type === 'stco' ? 4 : 8;
             const count = item.readUInt32BE(12);
-            check(count * width === item.length - 16);
+            if (count * width !== item.length - 16) {
+                malformed(`stbl/${type} declares ${count} entries (${count * width} bytes), found ${item.length - 16} bytes`);
+            }
             offsets += count;
             for (let pos = 16; pos < item.length; pos += width) {
                 const old = width === 4 ? item.readUInt32BE(pos) : Number(item.readBigUInt64BE(pos));
@@ -141,14 +174,20 @@ function adjustOffsets(moov: Buffer, media: Range, shift: number) {
 function metadata(moov: Buffer) {
     const udta = one(children(moov), 'udta');
     const meta = udta && one(children(udta), 'meta');
-    if (meta) check(meta.length >= 12);
+    if (meta) checkHeader(meta, 'moov/udta/meta', 12);
     const fields = meta ? children(meta, 12) : [];
     const keys = one(fields, 'keys');
     const list = one(fields, 'ilst');
     if (meta) {
         const handler = one(fields, 'hdlr');
-        check(meta.readUInt32BE(8) === 0 && handler?.toString('latin1', 16, 20) === (keys ? 'mdta' : 'mdir'));
-        check(!one(fields, 'iloc') && !one(fields, 'saio'));
+        if (!handler) malformed('moov/udta/meta is missing hdlr');
+        if (handler.length < 20) malformed(`moov/udta/meta/hdlr needs at least 20 bytes, found ${handler.length}`);
+        const actual = handler.toString('latin1', 16, 20);
+        if (actual !== (keys ? 'mdta' : 'mdir')) {
+            malformed(`moov/udta/meta/hdlr expected ${keys ? 'mdta with keys' : 'mdir without keys'}, found ${codeLabel(actual)}`);
+        }
+        if (one(fields, 'iloc')) malformed('unsupported moov/udta/meta/iloc reference');
+        if (one(fields, 'saio')) malformed('unsupported moov/udta/meta/saio reference');
     }
     return { udta, meta, keys, list };
 }
@@ -182,14 +221,19 @@ function editMetadata(moov: Buffer, tag: Buffer, id: string, previous?: string) 
     };
     let updated: Buffer;
     if (keys) {
-        check(meta && list && keys.length >= 16 && keys.readUInt32BE(8) === 0);
+        if (!meta || !list) malformed('moov/udta/meta has keys but is missing ilst');
+        checkHeader(keys, 'moov/udta/meta/keys');
         const names = children(keys, 16);
-        check(names.length === keys.readUInt32BE(12) && !idItem(list));
+        const declared = keys.readUInt32BE(12);
+        if (names.length !== declared) malformed(`moov/udta/meta/keys declares ${declared} entries, found ${names.length}`);
+        if (idItem(list)) malformed('moov/udta/meta/ilst mixes a freeform HomeTube ID with indexed keys');
         const found = names.filter((name) => typeOf(name) === 'mdta' && name.toString('utf8', 8).toLowerCase() === key);
         check(found.length === (previous ? 1 : 0), 'Ambiguous HomeTube movie keys');
         const index = previous ? names.indexOf(found[0]) + 1 : names.length + 1;
         const matching = children(list).filter((item) => item.readUInt32BE(4) === index);
-        check(matching.length === found.length);
+        if (matching.length !== found.length) {
+            malformed(`moov/udta/meta/ilst expected ${found.length} items for key index ${index}, found ${matching.length}`);
+        }
         if (previous) {
             const old = matching[0];
             updated = replace(meta, list, replace(list, old, reissue(old, previous)));
@@ -230,7 +274,7 @@ export async function writeMovie(input: string, output: string, id: string, prev
         }
         const result = await updateBlob(view, { native: { [freeform]: id } });
         const end = movie.end + result.size - source.size;
-        check(end > movie.start && end - movie.start <= limit);
+        checkMovieSize(end - movie.start, 'MP4 editor output');
         const candidate = await read(result, movie.start, end);
         const item = idItem(metadata(candidate).list);
         check(item, 'MP4 tag was not written');
@@ -238,7 +282,7 @@ export async function writeMovie(input: string, output: string, id: string, prev
         if (!keys) proposed = candidate;
     }
     const expected = editMetadata(original, tag, id, previous);
-    check(expected.length <= limit);
+    checkMovieSize(expected.length, 'updated');
     adjustOffsets(expected, media, movie.end <= media.start ? expected.length - original.length : 0);
     check(!proposed || proposed.equals(expected), 'MP4 editor changed unrelated movie data');
     // Only the checked movie atom can change. Copy all remaining bytes,

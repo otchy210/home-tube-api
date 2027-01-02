@@ -39,6 +39,46 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+it.each([
+    [Buffer.alloc(5), /truncated top-level atom header at byte 0 .*5 of 8 bytes/],
+    [Buffer.concat([ftyp, mdat]), /missing moov atom/],
+    [Buffer.concat([fixture(4), atom('moov')]), /duplicate moov atoms at bytes \d+ and \d+/],
+    [Buffer.concat([fixture(4), mdat]), /expected one mdat atom, found 2/],
+] as const)('explains a rejected movie layout (case %#)', async (bytes, detail) => {
+    const input = join(dir, 'input.mp4');
+    writeFileSync(input, bytes);
+    await expect(writeMovie(input, join(dir, 'output.mp4'), id)).rejects.toThrow(detail);
+});
+
+it.each([
+    ['dref', 8, 3, /dinf\/dref declares 3 entries, found 1/],
+    ['stco', 8, 3, /stbl\/stco declares 3 entries .*12 bytes.*found 8 bytes/],
+    ['meta', 4, 1, /moov\/udta\/meta .*version\/flags.*0x00000001/],
+    ['hdlr', -4, 1000, /meta\/hdlr .*size 1000.*remaining/],
+    ['hdlr', 12, 0x0a1b0000, /hdlr expected mdir without keys, found 0x0a1b0000/],
+] as const)('identifies the failing %s field without dumping tag data', async (type, offset, invalid, detail) => {
+    const input = join(dir, 'input.mov');
+    const output = join(dir, 'output.mov');
+    const bytes = fixture(4);
+    bytes.writeUInt32BE(invalid, bytes.indexOf(type) + offset);
+    writeFileSync(input, bytes);
+    await expect(writeMovie(input, output, id)).rejects.toThrow(detail);
+    expect(existsSync(output)).toBe(false);
+});
+
+it('distinguishes a missing item list from an incorrect metadata key count', async () => {
+    const input = join(dir, 'input.mov');
+    const output = join(dir, 'output.mov');
+    const handler = atom('hdlr', Buffer.alloc(8), Buffer.from('mdta'));
+    const keys = atom('keys', uint(0), uint(2), atom('mdta', Buffer.from('title')));
+    const movie = (...items: Buffer[]) => atom('moov', atom('udta', atom('meta', uint(0), handler, keys, ...items)));
+    writeFileSync(input, Buffer.concat([ftyp, movie(), mdat]));
+    await expect(writeMovie(input, output, id)).rejects.toThrow(/meta.*keys.*missing ilst/);
+    writeFileSync(input, Buffer.concat([ftyp, movie(atom('ilst')), mdat]));
+    await expect(writeMovie(input, output, id)).rejects.toThrow(/meta\/keys declares 2 entries, found 1/);
+    expect(existsSync(output)).toBe(false);
+});
+
 it.each(['mp4', 'mov'])('changes only the new item, ancestor sizes and chunk positions in a fast-start %s', async (ext) => {
     for (const width of [4, 8]) {
         const input = join(dir, 'input.' + ext);

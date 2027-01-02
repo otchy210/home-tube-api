@@ -17,12 +17,15 @@ async function edit(input: string, output: string, id: string, previous?: string
 
 const [, , input, output, id, previous] = process.argv;
 edit(input, output, id, previous).catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : String(error));
+    const message = error instanceof Error ? error.message : String(error);
     const unsupported =
         error instanceof UnsupportedMovieError ||
         error instanceof UnsupportedWebmError ||
         error instanceof InvalidFileError ||
         error instanceof UnsupportedFormatError ||
         error instanceof UnsupportedFeatureError;
+    // Send a hold reason separately from Node's warnings on stderr.
+    if (unsupported) process.stdout.write(message);
+    else console.error(message);
     process.exitCode = unsupported ? 2 : 1;
 });

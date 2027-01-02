@@ -78,6 +78,36 @@ function inspect(file: string, id?: string) {
     return result;
 }
 
+it('reports a mismatched MP4 metadata handler in preview and apply without modifying the source', () => {
+    const area = mkdtempSync(join(realpathSync(tmpdir()), 'home-tube-tags-'));
+    try {
+        const root = join(area, 'library');
+        const file = join(root, 'clip.mp4');
+        const legacy = parsePath(file).metaDir;
+        mkdirSync(legacy, { recursive: true });
+        const props = join(legacy, 'properties.json');
+        writeFileSync(props, '{"stars":4}');
+        ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=96x64:r=12:d=1', '-c:v', 'libx264', '-metadata', 'title=example', file);
+        const original = readFileSync(file);
+        const handler = original.lastIndexOf('hdlr') + 12;
+        expect(original.toString('ascii', handler, handler + 4)).toBe('mdir');
+        original.write('mdta', handler);
+        writeFileSync(file, original);
+
+        const reason = 'Unsupported or malformed movie metadata: moov/udta/meta/hdlr expected mdir without keys, found mdta';
+        const warn = jest.fn();
+        const preview = JSON.parse(main([root, '--dry-run'], warn));
+        expect(preview).toMatchObject({ ready: 0, held: 1, reports: [{ path: 'clip.mp4', status: 'held', action: 'migrate', reason }] });
+        expect(warn).toHaveBeenCalledWith('[WARN] clip.mp4: ' + reason);
+        const result = JSON.parse(main([root, '--apply', '--backup', join(area, 'backup')]));
+        expect(result).toMatchObject({ completed: 0, held: 1, reports: [{ path: 'clip.mp4', status: 'held', reason }] });
+        expect(readFileSync(file).equals(original)).toBe(true);
+        expect(readFileSync(props, 'utf8')).toBe('{"stars":4}');
+    } finally {
+        rmSync(area, { recursive: true, force: true });
+    }
+});
+
 it.each(['mp4', 'mov', 'webm'])('preserves existing %s data through preview, migration, split and rollback', (ext) => {
     const area = mkdtempSync(join(realpathSync(tmpdir()), 'home-tube-tags-'));
     try {
